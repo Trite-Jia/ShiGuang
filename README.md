@@ -6,8 +6,8 @@
 
 | 应用 | 适用设备 | 版本 | 安装包 |
 | --- | --- | --- | --- |
-| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.8 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/raw/refs/heads/main/apk/Shiguang.apk) |
-| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.4 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/raw/refs/heads/main/apk/Shiguang-Admin.apk) |
+| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.8.1 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang.apk) |
+| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.5 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang-Admin.apk) |
 
 [版本记录与历史下载](https://github.com/Trite-Jia/ShiGuang/releases) · [SHA-256 校验值](apk/SHA256SUMS.txt)
 
@@ -15,10 +15,10 @@
 
 ## 以后怎样更新
 
-先手动覆盖安装一次相册 1.8 或管家 2.0.4。之后每个应用在打开时自动检查自己的版本。成功检查后 24 小时内不再自动请求，失败后至少等一小时再尝试。自动检查失败不会打断局域网使用。
+相册 1.8 和管家 2.0.4 起支持应用内更新，更早的版本请先手动覆盖安装。应用在打开时自动检查自己的版本。成功检查后 24 小时内不再自动请求，失败后至少等一小时再尝试。自动检查失败不会打断局域网使用。
 
 - 相册在「备份 → 检查更新」，管家在「设置 → 检查更新」。两个登录页也有入口。可以立即检查或关闭自动检查。
-- 检查时通过 HTTPS 请求 GitHub 上的[公开版本清单](apk/updates.json)。不会附带家庭相册账号、照片或密码。网络需能访问 GitHub。应用不会为更新而在后台常驻。
+- 检查[公开版本清单](apk/updates.json)和下载 APK 都优先通过 HTTPS 访问 `api.github.com`，连接失败或遇到限流时自动改用 `raw.githubusercontent.com`。请求不会附带家庭相册账号、照片或密码。应用不会为更新而在后台常驻。
 - 点击「下载更新」后，应用按版本标签下载对应的 APK，核对 SHA-256、包名、版本和原安装签名。首次使用时 Android 可能要求允许当前应用安装软件。最终安装仍需用户确认，完成后可关闭此权限。
 - A97 上安装管家更新会短暂停服，尽量避开备份时段。若 GitHub 无法访问，可用电脑下载上方 APK 后传到手机覆盖安装。
 

@@ -1,4 +1,4 @@
 {
-  "album": "打开相册时自动检查 GitHub 更新，可在登录页或「备份」中手动检查。下载后验证安装包签名和内容，安装前仍由你确认。",
-  "admin": "新增自动检查更新和手动检查入口。公开版创建账号时需自行设置密码，现有账号不受影响。"
+  "album": "检查更新和下载相册安装包时优先使用 api.github.com，连接失败或遇到限流时自动切换到 raw.githubusercontent.com。",
+  "admin": "检查更新和下载管家安装包时优先使用 api.github.com，连接失败或遇到限流时自动切换到 raw.githubusercontent.com。"
 }

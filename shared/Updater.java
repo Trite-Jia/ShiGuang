@@ -178,12 +178,13 @@ public final class Updater {
         }catch(RuntimeException e){error("无法打开系统安装器，请从发布页下载安装包。");}
     }
     void fetch(String ref,String filename,ByteArrayOutputStream out,int limit)throws IOException{
-        String[] urls={"https://raw.githubusercontent.com/"+REPO+"/"+ref+"/apk/"+filename,
-            "https://api.github.com/repos/"+REPO+"/contents/apk/"+filename+"?ref="+ref};
+        String[] urls={"https://api.github.com/repos/"+REPO+"/contents/apk/"+filename+"?ref="+ref,
+            "https://raw.githubusercontent.com/"+REPO+"/"+ref+"/apk/"+filename};
         for(String url:urls){
             if(closed)throw new InterruptedIOException();
-            HttpsURLConnection h=(HttpsURLConnection)new URL(url).openConnection();
+            HttpsURLConnection h=null;
             try{
+                h=(HttpsURLConnection)new URL(url).openConnection();
                 out.reset();h.setInstanceFollowRedirects(false);h.setUseCaches(false);
                 h.setConnectTimeout(5500);h.setReadTimeout(12000);
                 h.setRequestProperty("Accept","application/vnd.github.raw+json");
@@ -197,7 +198,7 @@ public final class Updater {
                     }
                 }
                 if(out.size()>0)return;
-            }catch(IOException ignored){}finally{h.disconnect();}
+            }catch(IOException ignored){}finally{if(h!=null)h.disconnect();}
         }
         throw new IOException();
     }

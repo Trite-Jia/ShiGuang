@@ -1,17 +1,17 @@
 {
-  "tag": "v1.8.0",
+  "tag": "v1.8.1",
   "cn.home.shiguang": {
-    "version": "1.8",
-    "code": 9,
-    "sha256": "fc8ca3a80d46b68e8dbc350b3ee6b089685e922bed035196f993c31736b82fb5",
+    "version": "1.8.1",
+    "code": 10,
+    "sha256": "1440fc4c36521753d051ddd9bed206d38326f6cda9c47d91d07cb3b4e554c000",
     "size": 201295,
-    "notes": "打开相册时自动检查 GitHub 更新，可在登录页或「备份」中手动检查。下载后验证安装包签名和内容，安装前仍由你确认。"
+    "notes": "检查更新和下载相册安装包时优先使用 api.github.com，连接失败或遇到限流时自动切换到 raw.githubusercontent.com。"
   },
   "cn.home.shiguang.admin": {
-    "version": "2.0.4",
-    "code": 7,
-    "sha256": "c068577139029cf00e3bce8d1964f7192530cccecd03bb5bdb1d9ea81beb11f7",
+    "version": "2.0.5",
+    "code": 8,
+    "sha256": "d268d4c828b2e9f35ef3580f5c426f2810ea9f13dd3083a73c9f943ddceaee6b",
     "size": 156310,
-    "notes": "新增自动检查更新和手动检查入口。公开版创建账号时需自行设置密码，现有账号不受影响。"
+    "notes": "检查更新和下载管家安装包时优先使用 api.github.com，连接失败或遇到限流时自动切换到 raw.githubusercontent.com。"
   }
 }
