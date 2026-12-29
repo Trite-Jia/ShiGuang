@@ -11,6 +11,7 @@ import static cn.home.shiguang.admin.Accounts.*;
 import static cn.home.shiguang.admin.Vault.*;
 
 final class Album {
+    final Uploads uploads=new Uploads(this);
     final SpeedTest speed=new SpeedTest();
     final Map<String,Set<String>> deleted=new HashMap<>();
     final Set<String> active=new HashSet<>();
@@ -102,7 +103,7 @@ final class Album {
         if(!q.post&&q.port==0&&path.equals("/")&&!q.headers.containsKey("authorization")){
             q.html("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>拾光管家</title><h1>拾光相册</h1><p>A97 在线</p><a href='/?album'>登录相册</a>");return;
         }
-        if(!q.post&&q.port==1&&path.equals("/health")){q.json(obj("version",15,"native",true,"fingerprints",1,"parallel",2));return;}
+        if(!q.post&&q.port==1&&path.equals("/health")){q.json(obj("version",15,"native",true,"fingerprints",1,"parallel",3,"batch",1,"staging",1));return;}
         if(q.post)check(!q.headers.containsKey("origin"),403);
         String auth=q.headers.get("authorization"),u=acc.auth(auth);
         if(q.port==0){
@@ -135,7 +136,10 @@ final class Album {
             File f=locate(u,Uri.decode(path.substring(hd?3:7)),false);check(f.isFile()&&video(f),404);
             q.stream(media.copy(f));return;
         }
-        if(path.equals("/chunk")){check(!u.equals("manager"),403);q.json(chunk(q,u));return;}
+        if(path.equals("/chunk")||path.equals("/batch")||path.equals("/stage")||path.equals("/seal")){
+            check(!u.equals("manager"),403);
+            q.json(uploads.handle(q,u,path));return;
+        }
         JSONObject in=new JSONObject(q.body(32768));
         if(path.equals("/fingerprints")){q.json(fingerprints(u,in));return;}
         if(path.equals("/thumbs")){
@@ -155,7 +159,13 @@ final class Album {
         }
         check(!u.equals("manager"),403);
         synchronized(this){
-            if(path.equals("/bin")){deleted.remove(u);q.json(obj("items",new JSONArray(entries(u)),"chunk",16777216,"fingerprints",1,"parallel",2));return;}
+            if(path.equals("/bin")){
+                deleted.remove(u);
+                boolean legacy=false;
+                for(File p:files(part))if(p.getName().matches(u+"-[a-f0-9]{64}")){legacy=true;break;}
+                q.json(obj("items",new JSONArray(entries(u)),"chunk",16777216,"fingerprints",1,
+                    "parallel",3,"batch",1,"staging",1,"legacyPartials",legacy));return;
+            }
             if(path.equals("/move")){
                 File f=locate(u,in.getString("path"),false);sameFile(f,in);String h=digest(f);sameFile(f,in);
                 String id=u+"-"+hex(rand(16));File target=new File(bin,id),record=new File(bin,id+".json");
@@ -182,7 +192,7 @@ final class Album {
         for(File f:files(bin)){
             String n=f.getName();if(!n.matches(user+"-[0-9a-f]{32}\\.json"))continue;
             JSONObject r=readEntry(f);String id=r.getString("id");
-            if((id+".json").equals(n)&&new File(bin,id).isFile()&&r.getString("path").startsWith("/"+user+"/"))rows.add(r);
+            if((id+".json").equals(n)&&new File(bin,id).isFile()&&r.getString("path").startsWith("/"+user+"/"))rows.add(r.put("size",new File(bin,id).length()));
         }
         rows.sort((a,b)->Long.compare(b.optLong("time"),a.optLong("time")));return rows;
     }
@@ -194,50 +204,5 @@ final class Album {
             deleted.put(u,set);
         }
         return set.contains(h);
-    }
-    JSONObject chunk(Http q,String u)throws Exception{
-        String name=q.headers.get("x-name"),h=q.headers.get("x-sha256");
-        long total=Long.parseLong(q.headers.get("x-total")),offset=Long.parseLong(q.headers.get("x-offset"));
-        check(h.matches("[a-f0-9]{64}")&&name.matches("SG_[0-9]{13}_"+h.substring(0,24)+"\\.[a-z0-9]{2,5}"),400);
-        int n=q.left;check(total>0&&total<=(200L<<30)&&offset>=0&&offset<=total-n,400);
-        String key=u+"-"+h;
-        long need=n;
-        synchronized(this){
-            check(!active.contains(key),409);
-            if(need>0)check(root.getUsableSpace()>total-offset+reserved+RESERVE,507);
-            active.add(key);reserved+=need;
-        }
-        media.beginTransfer();
-        try{return receive(q,u,name,h,total,offset,n);}
-        finally{
-            media.endTransfer();
-            synchronized(this){active.remove(key);reserved-=need;}
-        }
-    }
-    JSONObject receive(Http q,String u,String name,String h,long total,long offset,int n)throws Exception{
-        File f=locate(u,"/"+u+"/"+name,false),tmp=new File(part,u+"-"+h);
-        if(trashed(u,h))return obj("deleted",true,"offset",total);
-        if(f.exists()){check(f.length()==total&&h.equals(digest(f)),409);return obj("offset",total);}
-        boolean whole=offset==0&&n==total;
-        MessageDigest md=whole?MessageDigest.getInstance("SHA-256"):null;
-        if(n>0){
-            check(whole||tmp.length()==offset,409);
-            try(FileOutputStream out=new FileOutputStream(tmp,!whole)){
-                byte[] buf=new byte[131072];
-                while(q.left>0){
-                    int nr=q.in.read(buf,0,Math.min(q.left,buf.length));if(nr<1)throw new EOFException();
-                    out.write(buf,0,nr);q.left-=nr;if(whole)md.update(buf,0,nr);
-                }
-                if(tmp.length()==total)out.getFD().sync();
-            }
-        }
-        if(tmp.length()<total)return obj("offset",tmp.length());
-        if(tmp.length()!=total||!h.equals(whole?hex(md.digest()):digest(tmp))){tmp.delete();throw new Failure(422,"校验失败");}
-        tmp.setLastModified(Long.parseLong(name.substring(3,16)));
-        synchronized(this){
-            if(trashed(u,h)){tmp.delete();return obj("deleted",true,"offset",total);}
-            check(!f.exists()&&tmp.renameTo(f),409);
-        }
-        media.prepare(f,true);return obj("offset",total);
     }
 }

@@ -6,8 +6,8 @@
 
 | 应用 | 适用设备 | 版本 | 安装包 |
 | --- | --- | --- | --- |
-| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.9.0 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang.apk) |
-| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.6 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang-Admin.apk) |
+| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.10.0 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang.apk) |
+| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.1.0 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang-Admin.apk) |
 
 [版本记录与历史下载](https://github.com/Trite-Jia/ShiGuang/releases) · [SHA-256 校验值](apk/SHA256SUMS.txt)
 
@@ -26,7 +26,7 @@
 
 - **相册**　连上家里的 Wi-Fi，用个人账号登录。「云端」按时间浏览照片和视频，「备份」可开启相机目录自动上传。「本机」显示已获授权的照片和视频，缓存备份状态。删除本机内容前会在线核对两端原件，再交给 Android 确认移入本机回收站。
 - **管家**　查看服务状态，管理家庭账号、密码、回收站相关服务与视频转码。公开版创建账号时需要自行输入密码。已有账号不会因覆盖安装而被重置。
-- **备份速度**　同一手机最多并行上传两份文件。速度按最近约 5 秒的活跃传输时间计算。进入「备份 → 局域网测速」，可以分开查看网络传输和 A97 写盘速度。测速使用测试数据，不读取相册原件。
+- **备份速度**　同一手机自动调整为 1 至 3 路上传，小照片可合并发送。新大文件边传边校验，中断后支持续传。速度按最近约 5 秒的活跃传输时间计算。进入「备份 → 局域网测速」，可以分开查看网络传输和 A97 写盘速度。测速使用测试数据，不读取相册原件。
 - **播放画质**　可选高清（最高 1080p）和原画。管家清理旧版生成的 720p 缓存，保留原片。原片分辨率低于 1080p 时不会放大。
 - **网络与权限**　保持 A97 连接已绑定地址的家庭 Wi-Fi，允许开机启动和后台运行，关闭系统的睡眠待机优化。只有承担存储服务的手机需要管理共享文件。勿将服务端口映射到公网。管理员能查看家庭云端原件，重要内容请另做独立备份。
 
@@ -52,7 +52,7 @@ python admin/build.py
 ## 维护者发布流程
 
 1. 更新相应模块的 versionCode、versionName 和 build.py 中的输出文件名。修改 [tools/notes.json](tools/notes.json) 与 [RELEASE.md](RELEASE.md)，更新本页版本表。
-2. 在仓库根目录设置 SHIGUANG_SIGNING_DIR，执行 `python tools/prepare.py vX.Y.Z`。将示例参数替换为新版本标签，如 v1.9.0。该脚本构建两个应用，检查原签名与包版本，生成 apk 目录的安装包、校验值和更新清单。
+2. 在仓库根目录设置 SHIGUANG_SIGNING_DIR，执行 `python tools/prepare.py vX.Y.Z`。将示例参数替换为新版本标签，如 v1.10.0。该脚本构建两个应用，检查原签名与包版本，生成 apk 目录的安装包、校验值和更新清单。
 3. 核查并提交源码和 apk 目录的变更，给同一提交打上清单中的版本标签，将 main 与该标签一同推送到 GitHub。不要移动已发布的标签。GitHub Actions 从标签发布已签名的附件。应用可直接按标签获取文件，无需等待 Actions 完成。
 
 签名过程只在本机进行。GitHub 不需要保管任何签名私钥。每个应用使用自己的 versionCode 判断是否更新，发布标签标识两个应用对应的源码快照。

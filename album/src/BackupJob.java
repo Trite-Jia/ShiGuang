@@ -142,15 +142,34 @@ public final class BackupJob extends JobService {
         boolean stop;
         final Map<String,Long> remote=new HashMap<>();
         final Set<String> bin=new HashSet<>();
-        final Map<Future<String>,Prepared> pending=new HashMap<>();
+        final Map<Future<Void>,List<Prepared>> pending=new HashMap<>();
+        final Set<Long> knownSizes=new HashSet<>();
+        boolean batch,stage;
+        String device;
+        int limit=1;
+        volatile int lanes=1;
+        final List<Prepared> group=new ArrayList<>();
+        int groupBytes;
         final Set<String> sending=new HashSet<>();
         final ArrayDeque<byte[]> buffers=new ArrayDeque<>();
-        CompletionService<String> results;
+        CompletionService<Void> results;
         final Meter meter=new Meter();
         final class Meter {
             // Sample aggregate payload over five seconds of active requests.
             final ArrayDeque<long[]> samples=new ArrayDeque<>();
-            long bytes,activeMs,start,reported;
+            long bytes,activeMs,start,reported,adjusted,cooldown;
+            synchronized void slowDown(){
+                lanes=1;cooldown=SystemClock.elapsedRealtime()+8000;
+            }
+            // Hysteresis prevents a single short fluctuation from changing the pool.
+            void adapt(long now,long elapsed,double rate){
+                if(limit<3||elapsed<1500||now<cooldown||now-adjusted<2500)return;
+                adjusted=now;
+                if(rate<1.5)lanes=1;
+                else if(lanes==1&&rate>3)lanes=2;
+                else if(lanes==2&&rate>=10)lanes=3;
+                else if(lanes==3&&rate<7)lanes=2;
+            }
             int active,completed;
             final LinkedHashMap<Prepared,Long> large=new LinkedHashMap<>();
             synchronized void progress(int n){completed=n;report(0);}
@@ -179,8 +198,11 @@ public final class BackupJob extends JobService {
                 long[] first=samples.getFirst();
                 long elapsed=t-first[0];
                 String info=active==0?"准备文件":"正在上传";
-                if(active>0&&elapsed>=500&&bytes>first[1])
-                    info=String.format(Locale.ROOT,"上传 %.1f MiB/s",(bytes-first[1])*1000.0/elapsed/1048576);
+                if(active>0&&elapsed>=500&&bytes>first[1]){
+                    double rate=(bytes-first[1])*1000.0/elapsed/1048576;
+                    adapt(now,elapsed,rate);
+                    info=String.format(Locale.ROOT,"上传 %.1f MiB/s",rate);
+                }
                 if(!large.isEmpty()){
                     StringJoiner values=new StringJoiner("、");
                     for(Map.Entry<Prepared,Long> e:large.entrySet())
@@ -191,7 +213,8 @@ public final class BackupJob extends JobService {
             }
         }
         static final class Prepared {
-            Media item;String name,sha;byte[] small;
+            Media item;String key,name,sha,result;byte[] small;
+            boolean staged;Exception error;
         }
         Work(Context c){this.c=c;p=Nas.prefs(c);ticket=p.getString("ticket","");}
         boolean valid(){return !cancelled&&auto(c)&&ticket.equals(p.getString("ticket",""));}
@@ -266,7 +289,7 @@ public final class BackupJob extends JobService {
             if(nas==null||nas.user.equals("manager"))return false;
             status("正在扫描 DCIM/Camera");
             List<Media> data=scan();
-            int lanes=1;count=data.size();
+            count=data.size();
             status("发现 "+data.size()+" 项，正在连接 A97");
             JSONObject page=nas.list(nas.root);guard();
             JSONArray arr=page.getJSONArray("files");
@@ -274,17 +297,36 @@ public final class BackupJob extends JobService {
                 JSONObject o=arr.getJSONObject(i);
                 remote.put(Uri.decode(o.getString("href").split("\\?",2)[0]),o.optLong("sz"));
             }
+            knownSizes.addAll(remote.values());
             JSONArray trash;
+            boolean legacy;
             try{
                 JSONObject index=nas.post("/bin",new JSONObject());
                 if(index.optInt("chunk")==16777216)chunkSize=16777216;
-                if(index.optInt("parallel")>=2)lanes=2;
+                limit=Math.min(3,Math.max(1,index.optInt("parallel",1)));
+                lanes=Math.min(2,limit);
+                batch=index.optInt("batch")==1;
+                legacy=index.optBoolean("legacyPartials");
+                // Give old content-addressed partials a full recovery pass.
+                // An orphan left by another device must not disable streaming forever.
+                stage=index.optInt("staging")==1&&(!legacy||
+                    p.getBoolean("legacyChecked_"+nas.user,false));
+                if(stage){
+                    device=p.getString("uploadDevice",null);
+                    if(device==null){
+                        device=UUID.randomUUID().toString();
+                        synchronized(gate){guard();p.edit().putString("uploadDevice",device).apply();}
+                    }
+                }
                 trash=index.getJSONArray("items");
             }
             catch(Nas.Fail error){throw error;}
             catch(IOException error){throw new Nas.Fail(503,"发现 "+data.size()+" 项，无法连接 A97 备份服务（3924）");}
-            for(int i=0;i<trash.length();i++)bin.add(trash.getJSONObject(i).getString("hash"));
-            ExecutorService pool=Executors.newFixedThreadPool(lanes);
+            for(int i=0;i<trash.length();i++){
+                JSONObject item=trash.getJSONObject(i);
+                bin.add(item.getString("hash"));knownSizes.add(item.optLong("size"));
+            }
+            ExecutorService pool=Executors.newFixedThreadPool(limit);
             results=new ExecutorCompletionService<>(pool);
             try{
                 for(Media m:data){
@@ -295,20 +337,30 @@ public final class BackupJob extends JobService {
                     if(old.length()==64&&bin.contains(old)){skipped++;done++;continue;}
                     if(remote.getOrDefault(old,-1L)==m.size&&m.size>0){done++;continue;}
                     Prepared f=new Prepared();f.item=m;
-                    try{prepare(f);}
+                    try{
+                        if(stage&&m.size>chunkSize&&old.isEmpty()&&!knownSizes.contains(m.size)){
+                            f.staged=true;
+                            f.key=hex(MessageDigest.getInstance("SHA-256").digest(
+                                (device+"|"+m.cache+"|"+m.proofKey).getBytes(StandardCharsets.UTF_8)));
+                        }else{prepare(f);f.key=f.sha;}
+                    }
                     catch(InterruptedException e){throw e;}
                     catch(Exception e){recycle(f);failure(e);continue;}
-                    // One file may be hashing while both workers are busy. Never
-                    // submit the same digest twice to a shared partial file.
-                    while(pending.size()>=lanes||sending.contains(f.sha))finish();
-                    if(stop){recycle(f);break;}
-                    if(bin.contains(f.sha)){success(f,f.sha);recycle(f);}
-                    else if(remote.getOrDefault(f.name,-1L)==m.size){success(f,f.name);recycle(f);}
-                    else{
-                        sending.add(f.sha);
-                        pending.put(results.submit(()->upload(f)),f);
+                    if(sending.contains(f.key)){
+                        flush();
+                        while(sending.contains(f.key)&&!stop)finish();
                     }
+                    if(stop){recycle(f);break;}
+                    if(!f.staged&&bin.contains(f.sha)){success(f,f.sha);recycle(f);continue;}
+                    if(!f.staged&&remote.getOrDefault(f.name,-1L)==m.size){success(f,f.name);recycle(f);continue;}
+                    boolean pack=batch&&f.small!=null&&m.size<=(2<<20)&&
+                        m.ext.matches("jpe?g|png|heic|heif|webp|gif|bmp|avif|dng|jxl|tiff?");
+                    if(!pack||groupBytes+m.size>(6<<20))flush();
+                    if(stop){recycle(f);break;}
+                    group.add(f);groupBytes+=(int)Math.min(6<<20,m.size);sending.add(f.key);
+                    if(!pack||group.size()>=8||groupBytes>=(6<<20))flush();
                 }
+                flush();
                 while(!pending.isEmpty())finish();
                 errors+=count-done;
             }finally{
@@ -321,24 +373,58 @@ public final class BackupJob extends JobService {
                 if(added>0)s+="（新增 "+added+"）";
                 if(skipped>0)s+="\n已跳过回收站 "+skipped+" 项";
                 if(errors>0)s+="\n"+errors+" 项未完成 · "+reason;
-                p.edit().putString("status",s).putLong("last",System.currentTimeMillis()).apply();
+                SharedPreferences.Editor saved=p.edit().putString("status",s).putLong("last",System.currentTimeMillis());
+                if(legacy&&errors==0)saved.putBoolean("legacyChecked_"+nas.user,true);
+                saved.apply();
             }
             return errors>0;
         }
+        void flush()throws InterruptedException{
+            if(group.isEmpty())return;
+            while(!stop&&pending.size()>=lanes)finish();
+            if(stop)return;
+            guard();
+            List<Prepared> files=new ArrayList<>(group);
+            group.clear();groupBytes=0;
+            pending.put(results.submit(()->{
+                guard();
+                if(files.size()>1)uploadBatch(files);
+                else{
+                    Prepared f=files.get(0);
+                    f.result=upload(f);
+                }
+                return null;
+            }),files);
+        }
         void finish()throws InterruptedException{
-            Future<String> job=results.take();
-            Prepared f=pending.remove(job);sending.remove(f.sha);meter.finished(f);
-            try{success(f,job.get());}
+            Future<Void> job=results.take();
+            List<Prepared> files=pending.remove(job);
+            Exception problem=null;
+            try{job.get();}
             catch(ExecutionException e){
                 Throwable cause=e.getCause();
                 if(cause instanceof InterruptedException)throw (InterruptedException)cause;
                 if(cause instanceof Error)throw (Error)cause;
-                failure((Exception)cause);
-            }finally{recycle(f);}
+                problem=(Exception)cause;
+            }
+            for(Prepared f:files){
+                sending.remove(f.key);meter.finished(f);
+                if(problem!=null||f.error!=null)failure(problem!=null?problem:f.error);
+                else{
+                    guard();
+                    if(f.result.length()!=64)
+                        ProofIndex.uploaded(nas,f.item.proofKey,f.name,f.item.size,f.item.date/1000,f.sha);
+                    success(f,f.result);
+                }
+                recycle(f);
+            }
         }
-        void recycle(Prepared f){if(f.small!=null)buffers.add(f.small);}
+        void recycle(Prepared f){
+            if(f.small!=null&&f.small.length==8388608)buffers.add(f.small);
+            f.small=null;
+        }
         void failure(Exception ex){
-            done++;errors++;
+            done++;errors++;meter.slowDown();
             reason=ex instanceof FileNotFoundException||ex instanceof EOFException?"文件正在写入或暂时无法读取":Nas.hint(ex);
             if(Nas.wifi(c)==null||ex instanceof Nas.Fail&&Arrays.asList(401,403,507).contains(((Nas.Fail)ex).code))stop=true;
         }
@@ -352,7 +438,10 @@ public final class BackupJob extends JobService {
             Media m=f.item;
             byte[] buf=block;
             boolean cached=chunkSize>4194304&&m.size>0&&m.size<=8388608&&Runtime.getRuntime().maxMemory()>=(192L<<20);
-            if(cached)f.small=buffers.isEmpty()?new byte[8388608]:buffers.removeFirst();
+            if(cached){
+                if(batch&&m.size<=(2<<20))f.small=new byte[(int)m.size];
+                else f.small=buffers.isEmpty()?new byte[8388608]:buffers.removeFirst();
+            }
             byte[] small=f.small;
             MessageDigest id=MessageDigest.getInstance("SHA-256");
             long total=0;
@@ -367,54 +456,132 @@ public final class BackupJob extends JobService {
             }
             if(total==0)throw new EOFException();
             m.size=total;
-            StringBuilder sig=new StringBuilder();
-            for(byte b:id.digest())sig.append(String.format(Locale.ROOT,"%02x",b&255));
-            if(!cached){recycle(f);f.small=null;}
-            f.sha=sig.toString();
-            f.name="SG_"+String.format(Locale.ROOT,"%013d",m.date)+"_"+f.sha.substring(0,24)+"."+m.ext;
+            if(!cached)recycle(f);
+            identify(f,id);
         }
+        static String hex(byte[] digest){
+            StringBuilder s=new StringBuilder(64);
+            for(byte b:digest)s.append(Character.forDigit((b>>>4)&15,16)).append(Character.forDigit(b&15,16));
+            return s.toString();
+        }
+        void identify(Prepared f,MessageDigest id){
+            f.sha=hex(id.digest());
+            f.name="SG_"+String.format(Locale.ROOT,"%013d",f.item.date)+"_"+f.sha.substring(0,24)+"."+f.item.ext;
+        }
+        JSONObject response(HttpsURLConnection h)throws Exception{
+            return new JSONObject(new String(Nas.read(h,8192),StandardCharsets.UTF_8));
+        }
+        void configure(HttpsURLConnection h,long n){
+            h.setDoOutput(true);h.setFixedLengthStreamingMode(n);
+            h.setRequestProperty("Content-Type","application/octet-stream");
+        }
+        void uploadBatch(List<Prepared> files)throws Exception{
+            JSONArray rows=new JSONArray();
+            int bytes=0;
+            for(Prepared f:files){
+                rows.put(new JSONObject().put("name",f.name).put("sha",f.sha).put("size",f.item.size));
+                bytes+=(int)f.item.size;
+            }
+            byte[] header=rows.toString().getBytes(StandardCharsets.UTF_8);
+            HttpsURLConnection h=nas.side("/batch");
+            meter.begin(files.get(0),0);
+            try{
+                configure(h,4+header.length+bytes);
+                try(DataOutputStream out=new DataOutputStream(h.getOutputStream())){
+                    out.writeInt(header.length);out.write(header);
+                    for(Prepared f:files){
+                        int pos=0;
+                        while(pos<f.item.size){
+                            guard();int n=Math.min(131072,(int)f.item.size-pos);
+                            out.write(f.small,pos,n);pos+=n;meter.sent(f,n,pos);
+                        }
+                    }
+                }
+                JSONArray replies=response(h).getJSONArray("items");
+                if(replies.length()!=files.size())throw new IOException();
+                for(int i=0;i<files.size();i++){
+                    Prepared f=files.get(i);JSONObject r=replies.getJSONObject(i);
+                    if(!f.sha.equals(r.getString("sha")))throw new IOException();
+                    if(r.has("error")){
+                        int code=r.getInt("error");
+                        f.error=new Nas.Fail(code,code==507?"A97 可用空间不足":code==422?"照片校验失败":"照片上传失败，稍后重试");
+                    }else if(r.getLong("offset")!=f.item.size)throw new IOException();
+                    else f.result=r.optBoolean("deleted")?f.sha:f.name;
+                }
+            }finally{meter.end();h.disconnect();}
+        }
+        // Staged transfers have no final name until both peers have hashed
+        // the original bytes. Re-read a resumed prefix locally, never re-send it.
         String upload(Prepared f)throws Exception{
-            Media m=f.item;String name=f.name,sha=f.sha;long total=m.size;
-            byte[] buf=new byte[131072],small=f.small;
-            boolean cached=small!=null;
-            long pos=0;
-            try(InputStream in=cached?new ByteArrayInputStream(small,0,(int)total):stream(m)){
+            Media m=f.item;long total=m.size,pos=0;
+            byte[] buf=new byte[131072];
+            MessageDigest digest=f.staged?MessageDigest.getInstance("SHA-256"):null;
+            try(InputStream in=f.small!=null?new ByteArrayInputStream(f.small,0,(int)total):stream(m)){
                 boolean init=chunkSize==4194304||total>chunkSize;
                 while(pos<total){
                     guard();
                     long len=init?0:Math.min(chunkSize,total-pos);
-                    HttpsURLConnection h=nas.side("/chunk");
+                    HttpsURLConnection h=nas.side(f.staged?"/stage":"/chunk");
                     if(len>0)meter.begin(f,pos);
                     try{
-                        h.setDoOutput(true);h.setFixedLengthStreamingMode(len);
-                        h.setRequestProperty("Content-Type","application/octet-stream");
-                        h.setRequestProperty("X-Name",name);h.setRequestProperty("X-Sha256",sha);
-                        h.setRequestProperty("X-Total",Long.toString(total));h.setRequestProperty("X-Offset",Long.toString(pos));
+                        configure(h,len);
+                        if(f.staged)h.setRequestProperty("X-Upload-Id",f.key);
+                        else{
+                            h.setRequestProperty("X-Name",f.name);
+                            h.setRequestProperty("X-Sha256",f.sha);
+                        }
+                        h.setRequestProperty("X-Total",Long.toString(total));
+                        h.setRequestProperty("X-Offset",Long.toString(pos));
                         try(OutputStream out=h.getOutputStream()){
                             long remain=len;
                             while(remain>0){
-                                guard();int n=in.read(buf,0,(int)Math.min(buf.length,remain));if(n<=0)throw new EOFException();
+                                guard();int n=in.read(buf,0,(int)Math.min(buf.length,remain));
+                                if(n<=0)throw new EOFException();
+                                if(digest!=null)digest.update(buf,0,n);
                                 out.write(buf,0,n);remain-=n;
                                 meter.sent(f,n,pos+len-remain);
                             }
                         }
-                        JSONObject reply=new JSONObject(new String(Nas.read(h,4096),StandardCharsets.UTF_8));
-                        if(reply.optBoolean("deleted"))return sha;
+                        JSONObject reply=response(h);
+                        if(!f.staged&&reply.optBoolean("deleted"))return f.sha;
                         long next=reply.getLong("offset");
                         if(next<0||next>total||!init&&next!=pos+len)throw new IOException();
-                        if(init&&next<total){
+                        if(init&&(f.staged||next<total)){
                             while(pos<next){
-                                guard();long n=in.skip(next-pos);
-                                if(n<=0){if(in.read()==-1)throw new EOFException();n=1;}pos+=n;
+                                guard();
+                                if(digest!=null){
+                                    int n=in.read(buf,0,(int)Math.min(buf.length,next-pos));
+                                    if(n<=0)throw new EOFException();
+                                    digest.update(buf,0,n);pos+=n;meter.report(0);
+                                }else{
+                                    long n=in.skip(next-pos);
+                                    if(n<=0){if(in.read()==-1)throw new EOFException();n=1;}pos+=n;
+                                }
                             }
                         }
                         init=false;pos=next;
                     }finally{if(len>0)meter.end();h.disconnect();}
                 }
+                if(f.staged&&in.read()!=-1)throw new EOFException();
             }
             guard();
-            ProofIndex.uploaded(nas,m.proofKey,name,total,m.date/1000,sha);
-            return name;
+            if(f.staged){
+                identify(f,digest);
+                HttpsURLConnection h=nas.side("/seal");
+                try{
+                    configure(h,0);
+                    h.setRequestProperty("X-Upload-Id",f.key);
+                    h.setRequestProperty("X-Name",f.name);
+                    h.setRequestProperty("X-Sha256",f.sha);
+                    h.setRequestProperty("X-Total",Long.toString(total));
+                    h.setRequestProperty("X-Offset",Long.toString(total));
+                    h.getOutputStream().close();
+                    JSONObject reply=response(h);
+                    if(reply.getLong("offset")!=total)throw new IOException();
+                    if(reply.optBoolean("deleted"))return f.sha;
+                }finally{h.disconnect();}
+            }
+            return f.name;
         }
         InputStream stream(Media m)throws IOException{
             if(m.uri!=null)try{

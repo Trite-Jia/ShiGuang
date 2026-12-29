@@ -23,7 +23,7 @@ final class Previews {
     volatile long quietAfter;
     void beginTransfer(){transfers.incrementAndGet();}
     void endTransfer(){
-        quietAfter=android.os.SystemClock.elapsedRealtime()+5000;
+        quietAfter=android.os.SystemClock.elapsedRealtime()+12000;
         transfers.decrementAndGet();
     }
     boolean busy(){return transfers.get()>0||android.os.SystemClock.elapsedRealtime()<quietAfter;}
@@ -67,11 +67,16 @@ final class Previews {
             }catch(Exception ignored){}
         });
     }
+    // Only scheduled work waits. Requests for visible items still use thumb() directly.
+    boolean idle()throws InterruptedException{
+        while(busy()&&!h.closed&&h.accounts.live())Thread.sleep(350);
+        return !h.closed&&h.accounts.live()&&!Thread.currentThread().isInterrupted();
+    }
     void walk(File d,int depth)throws Exception{
         if(depth>24||!d.getCanonicalFile().equals(d))return;
         File[] fs=files(d);Arrays.sort(fs,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         for(File f:fs){
-            if(Thread.interrupted())return;
+            if(!idle())return;
             if(!safe(f.getName())||!f.getCanonicalFile().equals(f))continue;
             if(f.isDirectory())walk(f,depth+1);
             else if(media(f)&&seen.add(id(f)))prepare(f,false);
@@ -80,7 +85,11 @@ final class Previews {
     void prepare(File f,boolean upload){
         try{
             File out=new File(dir,id(f)+".jpg");
-            if(!out.isFile())images.execute(()->{try{thumb(f);}catch(Exception ignored){}});
+            if(!out.isFile())images.execute(()->{
+                try{if(idle()&&f.isFile())thumb(f);}
+                catch(InterruptedException e){Thread.currentThread().interrupt();}
+                catch(Exception ignored){}
+            });
             if(video(f)&&(upload||f.length()<(256L<<20))){
                 String mode=h.accounts.video().optString("mode");
                 if(!mode.equals("manual"))enqueue(f,false);
