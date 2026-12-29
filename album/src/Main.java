@@ -584,6 +584,8 @@ public final class Main extends Activity {
             sys.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));col.addView(sys);
         }
         gap(col,12);
+        col.addView(button("局域网测速",false,v->new SpeedTest(this).offer()),MATCH_PARENT,WRAP_CONTENT);
+        gap(col,12);
         col.addView(button("修改密码",false,v->passwordDialog()),MATCH_PARENT,WRAP_CONTENT);
         gap(col,12);col.addView(button("检查更新",false,v->updates.settings()),MATCH_PARENT,WRAP_CONTENT);
         gap(col,12);TextView out=button("退出登录",false,v->new AlertDialog.Builder(this).setTitle("退出当前账号？")

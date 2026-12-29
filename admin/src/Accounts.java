@@ -22,7 +22,12 @@ final class Accounts {
     final ArrayDeque<Long> bad=new ArrayDeque<>(),adminBad=new ArrayDeque<>();
     String pair="";
     long until;
-    Accounts(Host h,JSONObject j){host=h;state=j;}
+    Accounts(Host h,JSONObject j){
+        host=h;state=j;
+        JSONObject video=video();
+        if(video!=null&&!"manual".equals(video.optString("mode")))
+            try{video.put("mode","hd");}catch(JSONException ignored){}
+    }
     static long now(){return SystemClock.elapsedRealtime();}
     synchronized boolean live(){return state.optBoolean("live",true);}
     synchronized JSONObject users(){return state.optJSONObject("users");}
@@ -104,7 +109,7 @@ final class Accounts {
         }else if(op.equals("video")){
             String mode=d.getString("mode");int cache=d.getInt("cache");
             need(mode.matches("hd|smooth|both|manual")&&Arrays.asList(8,12,16,24).contains(cache),"不支持的设置");
-            commit(next.put("video",obj("mode",mode,"cache",cache)));host.media.rescan();
+            commit(next.put("video",obj("mode",mode.equals("manual")?"manual":"hd","cache",cache)));host.media.rescan();
         }else if(op.matches("start|stop|restart")){
             commit(next.put("live",!op.equals("stop")));host.syncPorts(op.equals("restart"));
             if(live())host.media.rescan();

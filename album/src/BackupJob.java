@@ -12,6 +12,7 @@ import java.io.*;
 import java.util.*;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 import javax.net.ssl.HttpsURLConnection;
@@ -135,18 +136,62 @@ public final class BackupJob extends JobService {
         Nas nas;
         int chunkSize=4194304;
         final byte[] block=new byte[131072];
-        byte[] small;
-        long reportAt,transferred,window;
-        double rate;
-        void transferred(int n,String message){
-            transferred+=n;
-            long now=SystemClock.elapsedRealtime();
-            if(window==0)window=now;
-            if(now-window>=1000){
-                rate=transferred*1000.0/(now-window)/1048576.0;
-                window=now;transferred=0;
-                status(message+String.format(Locale.ROOT," · %.1f MiB/s",rate));
+        // Only the coordinator touches the index, counters and in-flight map.
+        int done,added,errors,skipped,count;
+        String reason="";
+        boolean stop;
+        final Map<String,Long> remote=new HashMap<>();
+        final Set<String> bin=new HashSet<>();
+        final Map<Future<String>,Prepared> pending=new HashMap<>();
+        final Set<String> sending=new HashSet<>();
+        final ArrayDeque<byte[]> buffers=new ArrayDeque<>();
+        CompletionService<String> results;
+        final Meter meter=new Meter();
+        final class Meter {
+            // Sample aggregate payload over five seconds of active requests.
+            final ArrayDeque<long[]> samples=new ArrayDeque<>();
+            long bytes,activeMs,start,reported;
+            int active,completed;
+            final LinkedHashMap<Prepared,Long> large=new LinkedHashMap<>();
+            synchronized void progress(int n){completed=n;report(0);}
+            synchronized void begin(Prepared f,long pos){
+                if(active++==0)start=SystemClock.elapsedRealtime();
+                if(f.item.size>chunkSize)large.put(f,pos);
+                report(0);
             }
+            synchronized void sent(Prepared f,int n,long pos){
+                if(f.item.size>chunkSize)large.put(f,pos);
+                report(n);
+            }
+            synchronized void finished(Prepared f){large.remove(f);}
+            synchronized void end(){
+                if(--active==0)activeMs+=SystemClock.elapsedRealtime()-start;
+                report(0);
+            }
+            synchronized void report(int n){
+                bytes+=n;
+                long now=SystemClock.elapsedRealtime();
+                long t=activeMs+(active>0?now-start:0);
+                if(samples.isEmpty()||t-samples.getLast()[0]>=250)samples.add(new long[]{t,bytes});
+                while(samples.size()>1&&t-samples.getFirst()[0]>5000)samples.removeFirst();
+                if(now-reported<650)return;
+                reported=now;
+                long[] first=samples.getFirst();
+                long elapsed=t-first[0];
+                String info=active==0?"准备文件":"正在上传";
+                if(active>0&&elapsed>=500&&bytes>first[1])
+                    info=String.format(Locale.ROOT,"上传 %.1f MiB/s",(bytes-first[1])*1000.0/elapsed/1048576);
+                if(!large.isEmpty()){
+                    StringJoiner values=new StringJoiner("、");
+                    for(Map.Entry<Prepared,Long> e:large.entrySet())
+                        values.add(e.getValue()*100/e.getKey().item.size+"%");
+                    info+=" · 大文件 "+values;
+                }
+                status("备份中  "+completed+" / "+count+" · "+info);
+            }
+        }
+        static final class Prepared {
+            Media item;String name,sha;byte[] small;
         }
         Work(Context c){this.c=c;p=Nas.prefs(c);ticket=p.getString("ticket","");}
         boolean valid(){return !cancelled&&auto(c)&&ticket.equals(p.getString("ticket",""));}
@@ -221,46 +266,54 @@ public final class BackupJob extends JobService {
             if(nas==null||nas.user.equals("manager"))return false;
             status("正在扫描 DCIM/Camera");
             List<Media> data=scan();
-            int done=0,added=0,errors=0,skipped=0;
+            int lanes=1;count=data.size();
             status("发现 "+data.size()+" 项，正在连接 A97");
             JSONObject page=nas.list(nas.root);guard();
-            HashMap<String,Long> remote=new HashMap<>();
             JSONArray arr=page.getJSONArray("files");
             for(int i=0;i<arr.length();i++){
                 JSONObject o=arr.getJSONObject(i);
                 remote.put(Uri.decode(o.getString("href").split("\\?",2)[0]),o.optLong("sz"));
             }
-            HashSet<String> bin=new HashSet<>();
             JSONArray trash;
             try{
                 JSONObject index=nas.post("/bin",new JSONObject());
                 if(index.optInt("chunk")==16777216)chunkSize=16777216;
+                if(index.optInt("parallel")>=2)lanes=2;
                 trash=index.getJSONArray("items");
             }
             catch(Nas.Fail error){throw error;}
             catch(IOException error){throw new Nas.Fail(503,"发现 "+data.size()+" 项，无法连接 A97 备份服务（3924）");}
             for(int i=0;i<trash.length();i++)bin.add(trash.getJSONObject(i).getString("hash"));
-            String reason="";
-            for(Media m:data){
-                guard();done++;
-                String old=p.getString(m.cache,"");
-                if(old.length()==64&&bin.contains(old)){skipped++;continue;}
-                if(remote.getOrDefault(old,-1L)==m.size&&m.size>0)continue;
-                String progress="备份中  "+done+" / "+data.size();
-                if(SystemClock.elapsedRealtime()-reportAt>600){status(progress);reportAt=SystemClock.elapsedRealtime();}
-                try{
-                    String result=upload(m,remote,bin,progress);
-                    synchronized(gate){guard();p.edit().putString(m.cache,result).apply();}
-                    if(result.length()==64)skipped++;
-                    else if(remote.put(result,m.size)==null)added++;
-                }catch(InterruptedException e){throw e;}
-                catch(Exception ex){
-                    errors++;
-                    reason=ex instanceof FileNotFoundException||ex instanceof EOFException?"文件正在写入或暂时无法读取":Nas.hint(ex);
-                    if(Nas.wifi(c)==null||ex instanceof Nas.Fail&&Arrays.asList(401,403,507).contains(((Nas.Fail)ex).code)){
-                        errors+=data.size()-done;break;
+            ExecutorService pool=Executors.newFixedThreadPool(lanes);
+            results=new ExecutorCompletionService<>(pool);
+            try{
+                for(Media m:data){
+                    guard();
+                    if(stop)break;
+                    meter.progress(done);
+                    String old=p.getString(m.cache,"");
+                    if(old.length()==64&&bin.contains(old)){skipped++;done++;continue;}
+                    if(remote.getOrDefault(old,-1L)==m.size&&m.size>0){done++;continue;}
+                    Prepared f=new Prepared();f.item=m;
+                    try{prepare(f);}
+                    catch(InterruptedException e){throw e;}
+                    catch(Exception e){recycle(f);failure(e);continue;}
+                    // One file may be hashing while both workers are busy. Never
+                    // submit the same digest twice to a shared partial file.
+                    while(pending.size()>=lanes||sending.contains(f.sha))finish();
+                    if(stop){recycle(f);break;}
+                    if(bin.contains(f.sha)){success(f,f.sha);recycle(f);}
+                    else if(remote.getOrDefault(f.name,-1L)==m.size){success(f,f.name);recycle(f);}
+                    else{
+                        sending.add(f.sha);
+                        pending.put(results.submit(()->upload(f)),f);
                     }
                 }
+                while(!pending.isEmpty())finish();
+                errors+=count-done;
+            }finally{
+                if(!pending.isEmpty())cancelled=true;
+                pool.shutdownNow();
             }
             synchronized(gate){
                 guard();
@@ -272,16 +325,41 @@ public final class BackupJob extends JobService {
             }
             return errors>0;
         }
-        String upload(Media m,Map<String,Long> remote,Set<String> bin,String progress)throws Exception{
+        void finish()throws InterruptedException{
+            Future<String> job=results.take();
+            Prepared f=pending.remove(job);sending.remove(f.sha);meter.finished(f);
+            try{success(f,job.get());}
+            catch(ExecutionException e){
+                Throwable cause=e.getCause();
+                if(cause instanceof InterruptedException)throw (InterruptedException)cause;
+                if(cause instanceof Error)throw (Error)cause;
+                failure((Exception)cause);
+            }finally{recycle(f);}
+        }
+        void recycle(Prepared f){if(f.small!=null)buffers.add(f.small);}
+        void failure(Exception ex){
+            done++;errors++;
+            reason=ex instanceof FileNotFoundException||ex instanceof EOFException?"文件正在写入或暂时无法读取":Nas.hint(ex);
+            if(Nas.wifi(c)==null||ex instanceof Nas.Fail&&Arrays.asList(401,403,507).contains(((Nas.Fail)ex).code))stop=true;
+        }
+        void success(Prepared f,String result)throws InterruptedException{
+            synchronized(gate){guard();p.edit().putString(f.item.cache,result).apply();}
+            if(result.length()==64){skipped++;bin.add(result);}
+            else if(remote.put(result,f.item.size)==null)added++;
+            meter.progress(++done);
+        }
+        void prepare(Prepared f)throws Exception{
+            Media m=f.item;
             byte[] buf=block;
-            boolean cached=chunkSize>4194304&&m.size>0&&m.size<=8388608;
-            if(cached&&small==null)small=new byte[8388608];
+            boolean cached=chunkSize>4194304&&m.size>0&&m.size<=8388608&&Runtime.getRuntime().maxMemory()>=(192L<<20);
+            if(cached)f.small=buffers.isEmpty()?new byte[8388608]:buffers.removeFirst();
+            byte[] small=f.small;
             MessageDigest id=MessageDigest.getInstance("SHA-256");
             long total=0;
             try(InputStream in=stream(m)){
                 int n;
                 while((n=in.read(buf))!=-1){
-                    guard();id.update(buf,0,n);
+                    guard();meter.report(0);id.update(buf,0,n);
                     if(cached&&total+n<=small.length)System.arraycopy(buf,0,small,(int)total,n);
                     else cached=false;
                     total+=n;
@@ -291,18 +369,22 @@ public final class BackupJob extends JobService {
             m.size=total;
             StringBuilder sig=new StringBuilder();
             for(byte b:id.digest())sig.append(String.format(Locale.ROOT,"%02x",b&255));
-            String sha=sig.toString();
-            if(bin.contains(sha))return sha;
-            String name="SG_"+String.format(Locale.ROOT,"%013d",m.date)+"_"+sha.substring(0,24)+"."+m.ext;
-            if(remote.getOrDefault(name,-1L)==total)return name;
+            if(!cached){recycle(f);f.small=null;}
+            f.sha=sig.toString();
+            f.name="SG_"+String.format(Locale.ROOT,"%013d",m.date)+"_"+f.sha.substring(0,24)+"."+m.ext;
+        }
+        String upload(Prepared f)throws Exception{
+            Media m=f.item;String name=f.name,sha=f.sha;long total=m.size;
+            byte[] buf=new byte[131072],small=f.small;
+            boolean cached=small!=null;
             long pos=0;
             try(InputStream in=cached?new ByteArrayInputStream(small,0,(int)total):stream(m)){
                 boolean init=chunkSize==4194304||total>chunkSize;
-                if(window==0)window=SystemClock.elapsedRealtime();
                 while(pos<total){
                     guard();
                     long len=init?0:Math.min(chunkSize,total-pos);
                     HttpsURLConnection h=nas.side("/chunk");
+                    if(len>0)meter.begin(f,pos);
                     try{
                         h.setDoOutput(true);h.setFixedLengthStreamingMode(len);
                         h.setRequestProperty("Content-Type","application/octet-stream");
@@ -313,7 +395,7 @@ public final class BackupJob extends JobService {
                             while(remain>0){
                                 guard();int n=in.read(buf,0,(int)Math.min(buf.length,remain));if(n<=0)throw new EOFException();
                                 out.write(buf,0,n);remain-=n;
-                                transferred(n,progress+(total>chunkSize?" · "+((pos+len-remain)*100/total)+"%":""));
+                                meter.sent(f,n,pos+len-remain);
                             }
                         }
                         JSONObject reply=new JSONObject(new String(Nas.read(h,4096),StandardCharsets.UTF_8));
@@ -327,8 +409,7 @@ public final class BackupJob extends JobService {
                             }
                         }
                         init=false;pos=next;
-                        if(total>chunkSize&&rate==0)status(progress+" · "+pos*100/total+"%");
-                    }finally{h.disconnect();}
+                    }finally{if(len>0)meter.end();h.disconnect();}
                 }
             }
             guard();

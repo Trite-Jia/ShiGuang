@@ -16,10 +16,10 @@ final class Transcode {
     int program,w,h;
     final float[] matrix=new float[16];FloatBuffer quad;
     boolean available;
-    static boolean run(Previews previews,File f,File tmp,boolean hd)throws Exception{
-        Transcode t=new Transcode();try{return t.encode(previews,f,tmp,hd);}finally{t.release();}
+    static boolean run(Previews previews,File f,File tmp)throws Exception{
+        Transcode t=new Transcode();try{return t.encode(previews,f,tmp);}finally{t.release();}
     }
-    boolean encode(Previews previews,File f,File tmp,boolean hd)throws Exception{
+    boolean encode(Previews previews,File f,File tmp)throws Exception{
         src=new MediaExtractor();src.setDataSource(f.getPath());
         int vi=-1,ai=-1;
         for(int i=0;i<src.getTrackCount();i++){
@@ -35,20 +35,20 @@ final class Transcode {
         String mime=v.getString("mime");
         if(duration<=0||iw<2||ih<2)return false;
         if("video/avc".equals(mime)&&Album.ext(f).equals("mp4")&&Math.max(iw,ih)<=1920&&Math.min(iw,ih)<=1080&&
-            (double)f.length()*8000000/duration<(hd?10000000:5500000))return false;
+            (double)f.length()*8000000/duration<10000000)return false;
         if(ai>=0){
             if(!"audio/mp4a-latm".equals(src.getTrackFormat(ai).getString("mime")))return false;
             audio=new MediaExtractor();audio.setDataSource(f.getPath());audio.selectTrack(ai);
         }
-        long estimate=(duration/1000000+2)*(hd?1300000:340000)+16000000;
+        long estimate=(duration/1000000+2)*1300000+16000000;
         if(estimate>=(5L<<30)||previews.h.root.getUsableSpace()<estimate+Album.RESERVE)throw new IOException();
         previews.trim(estimate,false);
-        double factor=Math.min(1,Math.min((hd?1920.:1280.)/Math.max(iw,ih),(hd?1080.:720.)/Math.min(iw,ih)));
+        double factor=Math.min(1,Math.min(1920./Math.max(iw,ih),1080./Math.min(iw,ih)));
         w=Math.max(2,((int)Math.round(iw*factor/2))*2);h=Math.max(2,((int)Math.round(ih*factor/2))*2);
         MediaFormat dest=MediaFormat.createVideoFormat("video/avc",w,h);
         dest.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        dest.setInteger(MediaFormat.KEY_BIT_RATE,hd?8000000:1600000);
-        dest.setInteger(MediaFormat.KEY_FRAME_RATE,hd?30:24);dest.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2);
+        dest.setInteger(MediaFormat.KEY_BIT_RATE,8000000);
+        dest.setInteger(MediaFormat.KEY_FRAME_RATE,30);dest.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2);
         enc=MediaCodec.createEncoderByType("video/avc");enc.configure(dest,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
         input=enc.createInputSurface();setup();enc.start();
         v.setInteger("rotation-degrees",0);
@@ -92,7 +92,11 @@ final class Transcode {
                     long ts=info.presentationTimeUs;
                     boolean draw=info.size>0&&ts>=0&&ts+1000>=nextFrame;
                     dec.releaseOutputBuffer(slot,draw);
-                    if(draw){frame(ts);nextFrame=Math.max(nextFrame,ts-15000)+(hd?33333:41667);}
+                    if(draw){
+                        // Slow an in-flight encode during writes without stalling MediaCodec.
+                        if(previews.busy())Thread.sleep(35);
+                        frame(ts);nextFrame=Math.max(nextFrame,ts-15000)+33333;
+                    }
                     if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0){complete=true;enc.signalEndOfInputStream();}
                 }
             }

@@ -18,8 +18,8 @@ public final class Main extends Activity {
     static final int GREEN=0xff076554,INK=0xff193832,MUTED=0xff556d67,BG=0xfff2f5f2,
             WHITE=0xffffffff,MINT=0xffe1f2eb,RED=0xffad3f30,AMBER=0xffffe2a0;
     static final String[] TABS={"服务器概览","家庭账号","管理设置"};
-    static final String[] MODES={"both","hd","smooth","manual"};
-    static final String[] NAMES={"高清和流畅","仅高清 1080p","仅流畅 720p","按需生成"};
+    static final String[] MODES={"hd","manual"};
+    static final String[] NAMES={"提前生成高清 1080p","播放时按需生成高清版"};
     boolean local(){return Host.eligible()||Vault.exists(this);}
     void ensureHost(){
         if(!local())return;
@@ -264,13 +264,13 @@ public final class Main extends Activity {
     void settings(){
         LinearLayout c=card(WHITE);
         add(c,text("视频预生成",18,INK,true),0);
-        add(c,text("设置 A97 在后台准备的播放版本。按需生成会在点播时处理，照片缩略图始终提前生成。",14,MUTED,false),10);
+        add(c,text("备份时优先接收文件，空闲后继续生成高清版。照片缩略图始终提前生成。",14,MUTED,false),10);
         JSONObject v=data.optJSONObject("video");
         RadioGroup modes=new RadioGroup(this);
         add(c,modes,10);
         for(int i=0;i<MODES.length;i++){
             RadioButton b=new RadioButton(this);b.setId(100+i);b.setText(NAMES[i]);b.setTextColor(INK);b.setTextSize(15);b.setMinHeight(dp(46));
-            modes.addView(b);if(MODES[i].equals(v.optString("mode")))modes.check(b.getId());
+            modes.addView(b);if(MODES[i].equals("manual".equals(v.optString("mode"))?"manual":"hd"))modes.check(b.getId());
         }
         add(c,text("视频缓存上限",16,INK,true),16);
         RadioGroup cache=new RadioGroup(this);cache.setOrientation(0);add(c,cache,5);

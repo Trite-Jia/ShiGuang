@@ -6,8 +6,8 @@
 
 | 应用 | 适用设备 | 版本 | 安装包 |
 | --- | --- | --- | --- |
-| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.8.1 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang.apk) |
-| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.5 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang-Admin.apk) |
+| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.9.0 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang.apk) |
+| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.6 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/releases/latest/download/Shiguang-Admin.apk) |
 
 [版本记录与历史下载](https://github.com/Trite-Jia/ShiGuang/releases) · [SHA-256 校验值](apk/SHA256SUMS.txt)
 
@@ -26,6 +26,8 @@
 
 - **相册**　连上家里的 Wi-Fi，用个人账号登录。「云端」按时间浏览照片和视频，「备份」可开启相机目录自动上传。「本机」显示已获授权的照片和视频，缓存备份状态。删除本机内容前会在线核对两端原件，再交给 Android 确认移入本机回收站。
 - **管家**　查看服务状态，管理家庭账号、密码、回收站相关服务与视频转码。公开版创建账号时需要自行输入密码。已有账号不会因覆盖安装而被重置。
+- **备份速度**　同一手机最多并行上传两份文件。速度按最近约 5 秒的活跃传输时间计算。进入「备份 → 局域网测速」，可以分开查看网络传输和 A97 写盘速度。测速使用测试数据，不读取相册原件。
+- **播放画质**　可选高清（最高 1080p）和原画。管家清理旧版生成的 720p 缓存，保留原片。原片分辨率低于 1080p 时不会放大。
 - **网络与权限**　保持 A97 连接已绑定地址的家庭 Wi-Fi，允许开机启动和后台运行，关闭系统的睡眠待机优化。只有承担存储服务的手机需要管理共享文件。勿将服务端口映射到公网。管理员能查看家庭云端原件，重要内容请另做独立备份。
 
 ## 适用范围

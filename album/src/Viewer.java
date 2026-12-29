@@ -17,10 +17,10 @@ final class Viewer {
     final FrameLayout overlay,stage;
     final TextView title,idx;
     int position;volatile int generation;boolean failedOver;
-    static final int ORIGINAL=1, SMOOTH=4, HD=5;
+    static final int ORIGINAL=1, HD=5;
     int mode;
     int preference(){
-        return a.prefs.getInt("video15",a.prefs.contains("originalVideo")?(a.prefs.getBoolean("originalVideo",true)?ORIGINAL:SMOOTH):HD);
+        return a.prefs.getInt("video15",a.prefs.getBoolean("originalVideo",false)?ORIGINAL:HD)==ORIGINAL?ORIGINAL:HD;
     }
     int resumeMs;boolean autoplay=true;
     final android.util.LruCache<String,Bitmap> recent=new android.util.LruCache<String,Bitmap>(24*1024*1024){
@@ -39,17 +39,16 @@ final class Viewer {
         if(item.video){
             menu.add(0,HD,0,"高清 · 1080p").setCheckable(true).setChecked(preference()==HD);
             menu.add(0,ORIGINAL,1,"原画").setCheckable(true).setChecked(preference()==ORIGINAL);
-            menu.add(0,SMOOTH,2,"流畅 · 720p").setCheckable(true).setChecked(preference()==SMOOTH);
         }
         menu.add(0,2,3,"下载原件");
         if(!a.nas.user.equals("manager"))menu.add(0,3,4,"从 A97 删除");
         popup.setOnMenuItemClickListener(it->{
-            if(it.getItemId()==ORIGINAL||it.getItemId()==HD||it.getItemId()==SMOOTH){
+            if(it.getItemId()==ORIGINAL||it.getItemId()==HD){
                 int at=prepared?player.getCurrentPosition():0;
                 boolean play=!prepared||player.isPlaying();
                 int requested=it.getItemId();
                 a.prefs.edit().putInt("video15",requested).apply();
-                a.toast("已记住 · "+(requested==HD?"高清 1080p":requested==ORIGINAL?"原画":"流畅 720p"));
+                a.toast("已记住 · "+(requested==HD?"高清 1080p":"原画"));
                 open(position,requested,at,play,false);
             }
             else a.actions.ask(Collections.singletonList(item),it.getItemId()==3);
@@ -100,25 +99,24 @@ final class Viewer {
             stage.addView(hint,lp);
             a.io.submit(()->{
                 long size=0;
-                boolean hd=requested==HD;
                 String reason="";
                 try{
-                    for(int n=0;n<(hd?4:9)&&generation==token;n++){
-                        org.json.JSONObject o=server.post("/play",new org.json.JSONObject().put("path",android.net.Uri.decode(m.path)).put("quality",hd?"hd":"smooth"));
+                    for(int n=0;n<4&&generation==token;n++){
+                        org.json.JSONObject o=server.post("/play",new org.json.JSONObject().put("path",android.net.Uri.decode(m.path)).put("quality","hd"));
                         reason=o.optString("status");
                         if(reason.equals("ready")){
-                            if(!hd||o.optString("quality").equals("hd"))size=o.getLong("size");
+                            if(o.optString("quality").equals("hd"))size=o.getLong("size");
                             break;
                         }
                         if(!o.optString("status").equals("waiting"))break;
-                        a.ui.post(()->hint.setText(hd?"A97 正在准备高清版…":"A97 正在准备流畅版…"));
+                        a.ui.post(()->hint.setText("A97 正在准备高清版…"));
                         Thread.sleep(900);
                     }
                 }catch(Exception ignored){}
                 long bytes=size;String why=reason;
                 a.ui.post(()->{if(generation==token){stage.removeView(hint);
-                    if(failedOver&&bytes==0){error("原画无法播放，流畅版尚未就绪");return;}
-                    if(bytes==0&&hd&&!why.equals("original"))a.toast(why.equals("waiting")?"高清版生成中，先播放原画":"高清版暂不可用，先播放原画");
+                    if(failedOver&&bytes==0){error("原画无法播放，高清版尚未就绪");return;}
+                    if(bytes==0&&!why.equals("original"))a.toast(why.equals("waiting")?"高清版生成中，先播放原画":"高清版暂不可用，先播放原画");
                     video(m,token,spin,bytes);}});
             });return;
         }
@@ -187,7 +185,7 @@ final class Viewer {
         GestureDetector detector=gestures(null);
         v.setOnTouchListener((view,e)->{detector.onTouchEvent(e);return true;});
         LinearLayout ctl=a.box(false);ctl.setBackgroundColor(0xb9000000);a.pad(ctl,8,8);
-        TextView quality=a.label(m.local!=null?"本机":bytes>0?(mode==HD?"高清":"流畅"):"原画",13,WHITE,true);a.pad(quality,8,6);quality.setOnClickListener(this::menu);
+        TextView quality=a.label(m.local!=null?"本机":bytes>0?"高清":"原画",13,WHITE,true);a.pad(quality,8,6);quality.setOnClickListener(this::menu);
         ctl.addView(quality);
         FrameLayout play=new FrameLayout(a);play.setOnClickListener(x->toggle());
         ctl.addView(play,a.dp(48),a.dp(48));SeekBar seek=new SeekBar(a);ctl.addView(seek,a.stretch());
@@ -204,14 +202,14 @@ final class Viewer {
                 try{
                     MediaPlayer p=player=new MediaPlayer();
                     if(m.local!=null)p.setDataSource(a,m.local);
-                    else{source=new RangeSource(a.nas,m,bytes,mode==HD);p.setDataSource(source);}
+                    else{source=new RangeSource(a.nas,m,bytes);p.setDataSource(source);}
                     Surface surface=new Surface(s);p.setSurface(surface);surface.release();
                     p.setOnVideoSizeChangedListener((q,x,y)->fit(v,x,y));
                     p.setOnErrorListener((q,x,y)->{if(token==generation){
                         if(m.local!=null)error("无法播放本机视频，请检查权限或视频格式");
                         else if(!failedOver){
-                            a.toast(bytes>0?"播放副本不可用，尝试原画":"原画播放失败，尝试流畅版");
-                            open(position,bytes>0?ORIGINAL:SMOOTH,resumeMs,autoplay,true);
+                            a.toast(bytes>0?"播放副本不可用，尝试原画":"原画播放失败，尝试高清版");
+                            open(position,bytes>0?ORIGINAL:HD,resumeMs,autoplay,true);
                         }else error("无法播放，请检查网络或视频格式");
                     }return true;});
                     p.setOnPreparedListener(q->{
@@ -259,14 +257,14 @@ final class Viewer {
         a.getWindow().getInsetsController().setSystemBarsAppearance(24,24);a.viewer=null;a.grid();if(a.tab==2)a.local.closed();
     }
     static final class RangeSource extends MediaDataSource {
-        final Nas api;final Nas.Item item;final long size;final boolean smooth,hd;
+        final Nas api;final Nas.Item item;final long size;final boolean preview;
         volatile boolean closed;volatile HttpsURLConnection h;
         DataInputStream input;long next=-1;
         static final int BLOCK=256*1024;
         final LinkedHashMap<Long,byte[]> blocks=new LinkedHashMap<Long,byte[]>(32,0.75f,true){
             protected boolean removeEldestEntry(Map.Entry<Long,byte[]> e){return size()>40;}
         };
-        RangeSource(Nas n,Nas.Item m,long bytes,boolean high){hd=high;api=n;item=m;smooth=bytes>0;size=smooth?bytes:m.size;}
+        RangeSource(Nas n,Nas.Item m,long bytes){api=n;item=m;preview=bytes>0;size=preview?bytes:m.size;}
         public long getSize(){return size;}
         public synchronized int readAt(long offset,byte[] buffer,int at,int count)throws IOException{
             if(offset<0||offset>=size||closed)return -1;if(count==0)return 0;
@@ -279,7 +277,7 @@ final class Viewer {
                     try{
                         if(next!=start||input==null){
                             disconnect();
-                            HttpsURLConnection conn=smooth?api.side((hd?"/hd":"/stream")+item.path):api.open(item.path);
+                            HttpsURLConnection conn=preview?api.side("/hd"+item.path):api.open(item.path);
                             h=conn;conn.setReadTimeout(15000);conn.setRequestProperty("Range","bytes="+start+"-");
                             Nas.check(conn);
                             if(conn.getResponseCode()!=206&&start!=0)throw new IOException();
