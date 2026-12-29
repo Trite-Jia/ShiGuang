@@ -1,0 +1,119 @@
+package cn.home.shiguang.admin;
+
+import android.graphics.*;
+import android.media.*;
+import android.util.Size;
+import org.json.*;
+import java.util.*;
+import java.io.*;
+import java.nio.file.Files;
+import java.util.concurrent.*;
+import static cn.home.shiguang.admin.Vault.*;
+import static cn.home.shiguang.admin.Album.*;
+
+final class Previews {
+    final Host h;final File dir;
+    final ExecutorService scans=Executors.newSingleThreadExecutor(),images=Executors.newSingleThreadExecutor();
+    final LinkedBlockingDeque<Runnable> videos=new LinkedBlockingDeque<>();
+    final Set<String> jobs=ConcurrentHashMap.newKeySet(),original=ConcurrentHashMap.newKeySet(),seen=ConcurrentHashMap.newKeySet();
+    final Map<String,Long> failed=new ConcurrentHashMap<>();
+    final Thread worker;
+    Previews(Host h){
+        this.h=h;dir=new File(h.getNoBackupFilesDir(),"preview");dir.mkdirs();
+        worker=new Thread(()->{
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            while(!Thread.interrupted())try{videos.takeFirst().run();}catch(InterruptedException x){break;}catch(Exception ignored){}
+        });
+        worker.start();
+    }
+    void shutdown(){worker.interrupt();scans.shutdownNow();images.shutdownNow();}
+    int count(String s){int n=0;for(File f:files(dir))if(f.getName().endsWith(s))n++;return n;}
+    String id(File f)throws Exception{
+        String path=f.getAbsolutePath().substring(h.root.getAbsolutePath().length());
+        return hex(sha(bytes(path+":"+f.length()+":"+f.lastModified()/1000)));
+    }
+    File copy(File f,boolean hd)throws Exception{return new File(dir,id(f)+(hd?"-hd.mp4":".mp4"));}
+    File[] cache(File f)throws Exception{return new File[]{new File(dir,id(f)+".jpg"),copy(f,true),copy(f,false)};}
+    void rescan(){seen.clear();scan();}
+    void scan(){
+        scans.execute(()->{
+            try{
+                if(!h.accounts.live())return;
+                for(String u:h.accounts.names())if(!u.equals("manager"))walk(new File(h.root,u),0);
+                trim(0,false);trim(0,true);
+            }catch(Exception ignored){}
+        });
+    }
+    void walk(File d,int depth)throws Exception{
+        if(depth>24||!d.getCanonicalFile().equals(d))return;
+        File[] fs=files(d);Arrays.sort(fs,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        for(File f:fs){
+            if(Thread.interrupted())return;
+            if(!safe(f.getName())||!f.getCanonicalFile().equals(f))continue;
+            if(f.isDirectory())walk(f,depth+1);
+            else if(media(f)&&seen.add(id(f)))prepare(f,false);
+        }
+    }
+    void prepare(File f,boolean upload){
+        try{
+            File out=new File(dir,id(f)+".jpg");
+            if(!out.isFile())images.execute(()->{try{thumb(f);}catch(Exception ignored){}});
+            if(video(f)&&(upload||f.length()<(256L<<20))){
+                String mode=h.accounts.video().optString("mode");
+                if(mode.matches("both|hd"))enqueue(f,true,false);
+                if(mode.matches("both|smooth"))enqueue(f,false,false);
+            }
+        }catch(Exception ignored){}
+    }
+    byte[] thumb(File f)throws Exception{
+        String k=id(f);File dst=new File(dir,k+".jpg");
+        if(dst.isFile()&&dst.length()<=262144)return Files.readAllBytes(dst.toPath());
+        synchronized(images){
+            if(dst.isFile()&&dst.length()<=262144)return Files.readAllBytes(dst.toPath());
+            if(!f.isFile()||h.root.getUsableSpace()<RESERVE)return new byte[0];
+            Bitmap bmp=null;
+            try{
+                if(video(f))bmp=ThumbnailUtils.createVideoThumbnail(f,new Size(448,448),null);
+                else bmp=ImageDecoder.decodeBitmap(ImageDecoder.createSource(f),(d,i,s)->{
+                    d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int w=i.getSize().getWidth(),y=i.getSize().getHeight(),m=Math.max(w,y);
+                    if(m>448)d.setTargetSize(Math.max(1,w*448/m),Math.max(1,y*448/m));
+                });
+                ByteArrayOutputStream out=new ByteArrayOutputStream();bmp.compress(Bitmap.CompressFormat.JPEG,82,out);
+                byte[] buf=out.toByteArray();if(buf.length>262144)return new byte[0];
+                if(f.exists()&&id(f).equals(k)){
+                    File temp=new File(dir,k+".tmp");Files.write(temp.toPath(),buf);temp.renameTo(dst);
+                }
+                return buf;
+            }catch(Exception bad){return new byte[0];}finally{if(bmp!=null)bmp.recycle();}
+        }
+    }
+    JSONObject play(File f,boolean hd)throws Exception{
+        File out=copy(f,hd);String k=out.getName();if(!out.isFile())enqueue(f,hd,true);
+        long n=out.length();
+        return obj("size",n,"quality",hd?"hd":"smooth","status",n>0?"ready":jobs.contains(k)?"waiting":"original");
+    }
+    void enqueue(File f,boolean hd,boolean urgent)throws Exception{
+        File dst=copy(f,hd);String k=dst.getName();
+        if(dst.isFile()||original.contains(k)||failed.getOrDefault(k,0L)>System.currentTimeMillis()||!jobs.add(k))return;
+        Runnable r=()->{
+            File tmp=new File(dir,k+".tmp");
+            try{
+                if(!h.accounts.live()||!f.isFile()||!dst.equals(copy(f,hd)))return;
+                if(!urgent&&!h.accounts.video().optString("mode").matches(hd?"both|hd":"both|smooth"))return;
+                if(!Transcode.run(this,f,tmp,hd)){original.add(k);return;}
+                if(f.exists()&&dst.equals(copy(f,hd))&&tmp.length()>0&&tmp.renameTo(dst)){h.converted++;trim(0,false);}
+            }catch(Exception e){failed.put(k,System.currentTimeMillis()+1800000);h.codecError=e.getClass().getSimpleName();}
+            finally{tmp.delete();jobs.remove(k);}
+        };
+        if(urgent)videos.offerFirst(r);else videos.offerLast(r);
+    }
+    void trim(long incoming,boolean jpg){
+        long budget=jpg?1L<<30:(long)h.accounts.video().optInt("cache",8)<<30;
+        File[] fs=dir.listFiles((d,n)->n.endsWith(jpg?".jpg":".mp4"));if(fs==null)return;
+        long total=incoming;for(File f:fs)total+=f.length();
+        if(total<=budget)return;
+        Arrays.sort(fs,Comparator.comparingLong(File::lastModified));
+        for(File f:fs){if(total<=budget)break;long n=f.length();if(f.delete())total-=n;}
+    }
+}
