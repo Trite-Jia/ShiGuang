@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.home.shiguang.admin" android:versionCode="10" android:versionName="2.1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.home.shiguang.admin" android:versionCode="11" android:versionName="2.1.1">
  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -19,5 +19,6 @@
     <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled home LAN NAS accepting incoming encrypted album backups and media playback requests while the screen is off"/>
   </service>
   <receiver android:name=".Boot" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>
+  <service android:name="cn.home.shiguang.update.UpdateJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
  </application>
 </manifest>

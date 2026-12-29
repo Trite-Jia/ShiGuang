@@ -22,7 +22,7 @@ if not store.exists():
     password.write_text(secrets.token_urlsafe(32))
     run('keytool','-genkeypair','-keystore',store,'-storetype','PKCS12','-storepass:file',password,
         '-alias','album','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Shiguang Family')
-name='Shiguang-1.10.0.apk'
+name='Shiguang-1.11.0.apk'
 with tempfile.TemporaryDirectory(dir=out) as tmp:
     t=P(tmp)
     res=t/'res'
