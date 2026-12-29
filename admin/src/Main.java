@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 public final class Main extends Activity {
+    cn.home.shiguang.update.Updater updates;
     static final int GREEN=0xff076554,INK=0xff193832,MUTED=0xff556d67,BG=0xfff2f5f2,
             WHITE=0xffffffff,MINT=0xffe1f2eb,RED=0xffad3f30,AMBER=0xffffe2a0;
     static final String[] TABS={"服务器概览","家庭账号","管理设置"};
@@ -161,6 +162,7 @@ public final class Main extends Activity {
             add(body,button("生成配对码",false,this::localCode),10);
         }
         add(body,button("连接帮助",false,this::help),15);
+        add(body,button("检查更新",false,updates::settings),10);
     }
     void help(){
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("连接 A97").setMessage("A97 首次部署时需要文件管理权限。请允许管家显示运行通知、自启动和后台运行。重启后先解锁一次，等待家庭 Wi-Fi 连接。若显示等待存储，可点运行通知检查文件权限。若系统结束管家，打开本应用即可重新启动服务。").setPositiveButton("知道了",null);
@@ -285,6 +287,7 @@ public final class Main extends Activity {
         }),14);
         section("管家安全");
         add(body,button("修改管家密码",false,this::admin),12);
+        add(body,button("检查更新",false,updates::settings),10);
         add(body,button("退出登录",false,()->send("logout")),10);
         add(body,text("管理会话闲置 10 分钟后失效。密码只用于本次验证。",13,MUTED,false),12);
     }
@@ -336,7 +339,7 @@ public final class Main extends Activity {
         }).start();
     }
     @Override public void onCreate(Bundle b){
-        super.onCreate(b);
+        super.onCreate(b);updates=new cn.home.shiguang.update.Updater(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         root=box(false);root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -357,9 +360,9 @@ public final class Main extends Activity {
     }
     @Override public void onBackPressed(){back();}
     @Override protected void onResume(){
-        super.onResume();ensureHost();timer.removeCallbacks(hostStatus);timer.post(hostStatus);
+        super.onResume();updates.resume();ensureHost();timer.removeCallbacks(hostStatus);timer.post(hostStatus);
         if(!busy&&!token.isEmpty()&&SystemClock.elapsedRealtime()>=validUntil)lock("登录已过期，请重新登录");
     }
-    @Override protected void onPause(){timer.removeCallbacks(hostStatus);super.onPause();}
-    @Override protected void onDestroy(){timer.removeCallbacksAndMessages(null);hide();super.onDestroy();}
+    @Override protected void onPause(){updates.pause();timer.removeCallbacks(hostStatus);super.onPause();}
+    @Override protected void onDestroy(){updates.close();timer.removeCallbacksAndMessages(null);hide();super.onDestroy();}
 }

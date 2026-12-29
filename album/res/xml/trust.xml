@@ -1,1 +1,7 @@
-<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="@raw/homeca"/></trust-anchors></base-config></network-security-config>
+<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="@raw/homeca"/></trust-anchors></base-config>
+ <domain-config cleartextTrafficPermitted="false">
+  <domain>raw.githubusercontent.com</domain>
+  <domain>api.github.com</domain>
+  <trust-anchors><certificates src="system"/></trust-anchors>
+ </domain-config>
+</network-security-config>

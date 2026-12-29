@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.home.shiguang" android:versionCode="8" android:versionName="1.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.home.shiguang" android:versionCode="9" android:versionName="1.8">
  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -7,7 +7,9 @@
  <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
  <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
  <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <application android:label="拾光相册" android:theme="@style/Light" android:icon="@drawable/icon" android:usesCleartextTraffic="false" android:allowBackup="false" android:largeHeap="false" android:networkSecurityConfig="@xml/trust">
+  <provider android:name="cn.home.shiguang.update.UpdateFile" android:authorities="cn.home.shiguang.updates" android:exported="false" android:grantUriPermissions="true"/>
   <activity android:name=".Main" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" android:windowSoftInputMode="adjustResize" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>

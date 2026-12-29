@@ -1,0 +1,17 @@
+{
+  "tag": "v1.8.0",
+  "cn.home.shiguang": {
+    "version": "1.8",
+    "code": 9,
+    "sha256": "fc8ca3a80d46b68e8dbc350b3ee6b089685e922bed035196f993c31736b82fb5",
+    "size": 201295,
+    "notes": "打开相册时自动检查 GitHub 更新，可在登录页或「备份」中手动检查。下载后验证安装包签名和内容，安装前仍由你确认。"
+  },
+  "cn.home.shiguang.admin": {
+    "version": "2.0.4",
+    "code": 7,
+    "sha256": "c068577139029cf00e3bce8d1964f7192530cccecd03bb5bdb1d9ea81beb11f7",
+    "size": 156310,
+    "notes": "新增自动检查更新和手动检查入口。公开版创建账号时需自行设置密码，现有账号不受影响。"
+  }
+}

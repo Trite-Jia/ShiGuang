@@ -24,6 +24,7 @@ import org.json.JSONObject;
 import static android.view.ViewGroup.LayoutParams.*;
 
 public final class Main extends Activity {
+    cn.home.shiguang.update.Updater updates;
     static final int INK=0xff152d28,GREEN=0xff087663,MUTED=0xff60746f,PAPER=0xfffcfcfa,
         SOFT=0xffe6f3ed,WHITE=0xffffffff,GREY=0xfff0f3f1,ERR=0xffaa4629;
     final Handler ui=new Handler(Looper.getMainLooper());
@@ -136,7 +137,7 @@ public final class Main extends Activity {
         wrap.addView(a,new FrameLayout.LayoutParams(dp(27),dp(27),Gravity.CENTER));return wrap;
     }
     @Override public void onCreate(Bundle b){
-        super.onCreate(b);
+        super.onCreate(b);updates=new cn.home.shiguang.update.Updater(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().setDecorFitsSystemWindows(false);
         frame=new FrameLayout(this);frame.setBackgroundColor(PAPER);
@@ -174,15 +175,15 @@ public final class Main extends Activity {
         }
     };
     @Override protected void onResume(){
-        super.onResume();foreground=true;
+        super.onResume();updates.resume();foreground=true;
         if(nas!=null){
             if(tab==2)local.resume();else if(!busy&&viewer==null)refresh(false);
             observe();if(BackupJob.auto(this))BackupJob.start(this);
             updateBackup();
         }
     }
-    @Override protected void onPause(){foreground=false;if(viewer!=null)viewer.pause();super.onPause();}
-    @Override protected void onDestroy(){
+    @Override protected void onPause(){updates.pause();foreground=false;if(viewer!=null)viewer.pause();super.onPause();}
+    @Override protected void onDestroy(){updates.close();
         epoch++;local.shutdown();getContentResolver().unregisterContentObserver(photos);prefs.unregisterOnSharedPreferenceChangeListener(changes);
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         if(viewer!=null)viewer.release();io.shutdownNow();images.shutdownNow();disk.shutdown();ui.removeCallbacksAndMessages(null);super.onDestroy();
@@ -232,6 +233,7 @@ public final class Main extends Activity {
         pass.setOnEditorActionListener((v,id,event)->{if(id==EditorInfo.IME_ACTION_DONE&&enter.isEnabled()){enter.performClick();return true;}return false;});
         gap(a,15);TextView note=label("登录信息加密保存在本机，下次直接打开",13,MUTED,false);note.setGravity(Gravity.CENTER);
         a.addView(note,MATCH_PARENT,WRAP_CONTENT);
+        gap(a,12);a.addView(button("检查更新",false,v->updates.settings()),MATCH_PARENT,WRAP_CONTENT);
     }
     EditText field(LinearLayout a,String ic,String hint,boolean pass){
         LinearLayout row=box(false);row.setBackground(bg(GREY,15));row.setPadding(dp(15),0,dp(5),0);row.addView(new Art(this,ic,MUTED),dp(23),dp(23));
@@ -583,6 +585,7 @@ public final class Main extends Activity {
         }
         gap(col,12);
         col.addView(button("修改密码",false,v->passwordDialog()),MATCH_PARENT,WRAP_CONTENT);
+        gap(col,12);col.addView(button("检查更新",false,v->updates.settings()),MATCH_PARENT,WRAP_CONTENT);
         gap(col,12);TextView out=button("退出登录",false,v->new AlertDialog.Builder(this).setTitle("退出当前账号？")
             .setMessage("本机会停止备份并清除登录信息。A97 上的文件会保留。")
             .setPositiveButton("退出",(d,i)->logout()).setNegativeButton("取消",null).show());

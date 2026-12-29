@@ -22,7 +22,7 @@ if not store.exists():
     password.write_text(secrets.token_urlsafe(32))
     run('keytool','-genkeypair','-keystore',store,'-storetype','PKCS12','-storepass:file',password,
         '-alias','album','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Shiguang Family')
-name='Shiguang-1.7.apk'
+name='Shiguang-1.8.apk'
 with tempfile.TemporaryDirectory(dir=out) as tmp:
     t=P(tmp)
     res=t/'res'
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     run(bt/'aapt2.exe','link','-o',t/'unsigned.apk','--manifest',t/'AndroidManifest.xml','-I',jar,'--java',t/'gen',t/'compiled.zip')
     cls=t/'classes'
     cls.mkdir()
-    for f in (here/'src').glob('*.java'):
+    for f in [*(here/'src').glob('*.java'),*(here.parent/'shared').glob('*.java')]:
         src=f.read_text(encoding='utf8')
         (t/f.name).write_text(src,encoding='utf8')
     run('javac','-encoding','UTF-8','-source','8','-target','8','-bootclasspath',str(jar)+os.pathsep+str(bt/'core-lambda-stubs.jar'),'-d',cls,*t.rglob('*.java'))

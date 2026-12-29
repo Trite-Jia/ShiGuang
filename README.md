@@ -6,12 +6,21 @@
 
 | 应用 | 适用设备 | 版本 | 安装包 |
 | --- | --- | --- | --- |
-| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.7 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/raw/refs/heads/main/apk/Shiguang.apk) |
-| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.3 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/raw/refs/heads/main/apk/Shiguang-Admin.apk) |
+| 拾光相册 | 家人的日常手机，Android 11 及以上 | 1.8 | [下载相册 APK](https://github.com/Trite-Jia/ShiGuang/raw/refs/heads/main/apk/Shiguang.apk) |
+| 拾光管家 | 已配置好的 A97 或管理员手机 | 2.0.4 | [下载管家 APK](https://github.com/Trite-Jia/ShiGuang/raw/refs/heads/main/apk/Shiguang-Admin.apk) |
 
 [版本记录与历史下载](https://github.com/Trite-Jia/ShiGuang/releases) · [SHA-256 校验值](apk/SHA256SUMS.txt)
 
 **升级请直接覆盖安装。请勿卸载 A97 上的管家或清除其数据。** 管家的应用数据中包含家庭账号配置和服务证书。首次安装 APK 时，请确认来源，再按系统提示操作。
+
+## 以后怎样更新
+
+先手动覆盖安装一次相册 1.8 或管家 2.0.4。之后每个应用在打开时自动检查自己的版本。成功检查后 24 小时内不再自动请求，失败后至少等一小时再尝试。自动检查失败不会打断局域网使用。
+
+- 相册在「备份 → 检查更新」，管家在「设置 → 检查更新」。两个登录页也有入口。可以立即检查或关闭自动检查。
+- 检查时通过 HTTPS 请求 GitHub 上的[公开版本清单](apk/updates.json)。不会附带家庭相册账号、照片或密码。网络需能访问 GitHub。应用不会为更新而在后台常驻。
+- 点击「下载更新」后，应用按版本标签下载对应的 APK，核对 SHA-256、包名、版本和原安装签名。首次使用时 Android 可能要求允许当前应用安装软件。最终安装仍需用户确认，完成后可关闭此权限。
+- A97 上安装管家更新会短暂停服，尽量避开备份时段。若 GitHub 无法访问，可用电脑下载上方 APK 后传到手机覆盖安装。
 
 ## 日常使用
 
@@ -38,4 +47,10 @@ python admin/build.py
 
 编译结果在 bin 下。首次本地构建会在 private-signing 下创建开发密钥。已有正式签名材料的维护者可用 SHIGUANG_SIGNING_DIR 指向仓库外的密钥目录。安装到已有设备需要与原版相同的签名。不要将该目录提交到 Git。
 
-维护者更新源码和版本号后，用正式密钥打包，更新 apk 目录内的两个安装包及校验值，提交到 main。推送以 v 开头的版本标签时，GitHub Actions 校验并发布对应版本的安装包。签名过程只在本机进行。
+## 维护者发布流程
+
+1. 更新相应模块的 versionCode、versionName 和 build.py 中的输出文件名。修改 [tools/notes.json](tools/notes.json) 与 [RELEASE.md](RELEASE.md)，更新本页版本表。
+2. 在仓库根目录设置 SHIGUANG_SIGNING_DIR，执行 `python tools/prepare.py vX.Y.Z`。将示例参数替换为新版本标签，如 v1.9.0。该脚本构建两个应用，检查原签名与包版本，生成 apk 目录的安装包、校验值和更新清单。
+3. 核查并提交源码和 apk 目录的变更，给同一提交打上清单中的版本标签，将 main 与该标签一同推送到 GitHub。不要移动已发布的标签。GitHub Actions 从标签发布已签名的附件。应用可直接按标签获取文件，无需等待 Actions 完成。
+
+签名过程只在本机进行。GitHub 不需要保管任何签名私钥。每个应用使用自己的 versionCode 判断是否更新，发布标签标识两个应用对应的源码快照。
