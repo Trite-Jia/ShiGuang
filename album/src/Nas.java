@@ -1,5 +1,6 @@
 package cn.home.shiguang;
 import android.content.*;
+import cn.home.shiguang.link.HomeLink;
 import android.net.*;
 import android.util.Base64;
 import android.security.keystore.*;
@@ -14,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 import org.json.*;
 
 final class Nas {
-    static final String BASE="https://192.168.0.100:3923";
+    final HomeLink link;
     static final String ALIAS="shiguang-login-v1";
     static final int B64=Base64.NO_WRAP;
     final String user,auth,root;
@@ -29,26 +30,38 @@ final class Nas {
         return g.generateKey();
     }
     Nas(Context c,String u,String pw){
+        this(c,u,pw,HomeLink.saved(c));
+    }
+    private Nas(Context c,String u,String pw,HomeLink chosen){
+        link=chosen==null?HomeLink.original():chosen;
         ctx=c.getApplicationContext(); user=u; root=u.equals("manager")?"/":"/"+u+"/";
         auth="Basic "+Base64.encodeToString((u+":"+pw).getBytes(StandardCharsets.UTF_8),B64);
     }
-    static synchronized void save(Context c,String u,String pass)throws Exception{
+    static synchronized void save(Context c,String u,String pass,HomeLink link)throws Exception{
+        HomeLink current=HomeLink.saved(c);
+        if(current==null||!current.identity().equals(link.identity()))throw new IOException();
         Cipher v=Cipher.getInstance("AES/GCM/NoPadding");v.init(Cipher.ENCRYPT_MODE,secret());
-        v.updateAAD(u.getBytes(StandardCharsets.UTF_8));
+        v.updateAAD((u+"|"+link.identity()).getBytes(StandardCharsets.UTF_8));
         String data=Base64.encodeToString(v.doFinal(pass.getBytes(StandardCharsets.UTF_8)),B64);
         SharedPreferences p=prefs(c);
         SharedPreferences.Editor editor=p.edit();
         if(!u.equals(p.getString("u","")))editor.clear();
-        if(!editor.putString("u",u).putString("iv",Base64.encodeToString(v.getIV(),B64))
+        if(!editor.putString("bound",link.identity()).putString("u",u).putString("iv",Base64.encodeToString(v.getIV(),B64))
             .putString("v",data).putString("session",UUID.randomUUID().toString()).commit())throw new IOException();
     }
     static synchronized Nas restore(Context c)throws Exception{
         SharedPreferences p=prefs(c);String u=p.getString("u","");
         if(u.isEmpty())return null;
+        HomeLink saved=HomeLink.saved(c);
+        String bound=p.getString("bound","original");
+        if(saved==null&&bound.equals("original")){
+            saved=HomeLink.original();saved.save(c);
+        }
+        if(saved==null||!saved.identity().equals(bound))throw new Fail(403,"服务端已变更，请重新登录");
         Cipher v=Cipher.getInstance("AES/GCM/NoPadding");
         v.init(Cipher.DECRYPT_MODE,secret(),new GCMParameterSpec(128,Base64.decode(p.getString("iv",""),B64)));
-        v.updateAAD(u.getBytes(StandardCharsets.UTF_8));
-        return new Nas(c,u,new String(v.doFinal(Base64.decode(p.getString("v",""),B64)),StandardCharsets.UTF_8));
+        v.updateAAD((p.contains("bound")?u+"|"+bound:u).getBytes(StandardCharsets.UTF_8));
+        return new Nas(c,u,new String(v.doFinal(Base64.decode(p.getString("v",""),B64)),StandardCharsets.UTF_8),saved);
     }
     static synchronized void forget(Context c){
         prefs(c).edit().clear().commit();
@@ -79,7 +92,7 @@ final class Nas {
         Nas next=new Nas(ctx,user,password);
         try{
             next.list(root);
-            save(ctx,user,password);
+            save(ctx,user,password,link);
         }catch(Exception e){
             throw new Fail(409,"服务器已改密，请用新密码重新登录");
         }
@@ -89,7 +102,7 @@ final class Nas {
         if(e instanceof Fail)return e.getMessage();
         if(e instanceof SSLException)return "无法确认家庭相册证书，请检查日期或联系管理员";
         if(e instanceof SecurityException)return "需要照片和视频权限，请在设置中允许访问";
-        return "暂时连不上 A97，请确认手机和相册都已连接家中 Wi-Fi";
+        return "暂时连不上 服务器，请确认手机和相册都已连接家中 Wi-Fi";
     }
     static Network wifi(Context c){
         ConnectivityManager m=c.getSystemService(ConnectivityManager.class);
@@ -105,10 +118,10 @@ final class Nas {
     }
     HttpsURLConnection open(String path)throws IOException{
         if(!path.startsWith(root)||path.contains(".."+"/")||path.contains("\\")||path.contains("#"))throw new IOException();
-        return connect(BASE+path);
+        return connect(3923,path);
     }
     HttpsURLConnection side(String path)throws IOException{
-        HttpsURLConnection h=connect(BASE.substring(0,BASE.length()-1)+"4"+path);
+        HttpsURLConnection h=connect(3924,path);
         h.setRequestProperty("X-Album","12");h.setReadTimeout(120000);
         return h;
     }
@@ -146,12 +159,12 @@ final class Nas {
         }finally{h.disconnect();}
     }
     private volatile Network route;
-    HttpsURLConnection connect(String url)throws IOException{
+    HttpsURLConnection connect(int port,String path)throws IOException{
         Network active=wifi(ctx);
         Network n=route;
         if(active==null||!active.equals(n)){n=active;route=n;}
         if(n==null)throw new Fail(0,"请连接家中 Wi-Fi，再打开相册");
-        HttpsURLConnection h=(HttpsURLConnection)n.openConnection(new URL(url),java.net.Proxy.NO_PROXY);
+        HttpsURLConnection h=link.open(n,port,path);
         h.setConnectTimeout(4800);h.setReadTimeout(30000);h.setUseCaches(false);h.setInstanceFollowRedirects(false);
         h.setRequestProperty("Authorization",auth);h.setRequestProperty("Accept-Encoding","identity");
         return h;
@@ -163,7 +176,7 @@ final class Nas {
         if(r==422)throw new Fail(r,"文件校验失败，下次将重新上传");
         if(r==404)throw new Fail(r,"文件不存在，请刷新相册");
         if(r==401||r==403)throw new Fail(r,"账号或密码不正确，或没有相册访问权限");
-        if(r==507)throw new Fail(r,"A97 可用空间不足，请联系管理员");
+        if(r==507)throw new Fail(r,"服务器可用空间不足，请联系管理员");
         if(r==429)throw new Fail(r,"请求过于频繁，请稍后再试");
         throw new Fail(r,"服务器未完成请求 ("+r+")，请稍后重试");
     }

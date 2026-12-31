@@ -20,7 +20,7 @@ final class Album {
     static final long RESERVE=Host.LAB?(100L<<20):(20L<<30);
     Album(Host h)throws Exception{
         host=h;root=h.root;acc=h.accounts;media=h.media;
-        File dir=new File(root.getParentFile(),".A97-media");
+        File dir=new File(root.getParentFile(),h.portable?".media":".A97-media");
         bin=new File(dir,"recycle");part=new File(dir,"partials");
         check((bin.isDirectory()||bin.mkdirs())&&(part.isDirectory()||part.mkdirs()),503);
     }
@@ -101,7 +101,7 @@ final class Album {
     void handle(Http q)throws Exception{
         String path=q.path;
         if(!q.post&&q.port==0&&path.equals("/")&&!q.headers.containsKey("authorization")){
-            q.html("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>拾光管家</title><h1>拾光相册</h1><p>A97 在线</p><a href='/?album'>登录相册</a>");return;
+            q.html("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>拾光管家</title><h1>拾光相册</h1><p>相册在线</p><a href='/?album'>登录相册</a>");return;
         }
         if(!q.post&&q.port==1&&path.equals("/health")){q.json(obj("version",15,"native",true,"fingerprints",1,"parallel",3,"batch",1,"staging",1));return;}
         if(q.post)check(!q.headers.containsKey("origin"),403);

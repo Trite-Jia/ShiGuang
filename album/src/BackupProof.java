@@ -103,7 +103,7 @@ final class BackupProof {
             files=index.files;bin=index.bin;
         }else{
             JSONObject reply=api.post("/bin",new JSONObject());
-            if(reply.optInt("fingerprints")!=1)throw new Nas.Fail(0,"请将 A97 拾光管家升级到 2.0.2");
+            if(reply.optInt("fingerprints")!=1)throw new Nas.Fail(0,"请将 服务端的拾光管家升级到 2.0.2");
             bin=new HashSet<>();JSONArray entries=reply.getJSONArray("items");
             for(int i=0;i<entries.length();i++)bin.add(entries.getJSONObject(i).getString("hash"));
             files=api.gallery(api.list(api.root));active();

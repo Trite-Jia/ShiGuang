@@ -1,6 +1,7 @@
 package cn.home.shiguang.admin;
 
 import android.app.*;
+import cn.home.shiguang.link.HomeLink;
 import android.content.*;
 import android.net.*;
 import android.net.wifi.*;
@@ -16,10 +17,15 @@ import static cn.home.shiguang.admin.Vault.*;
 
 public final class Host extends Service {
     static final boolean LAB=false;
-    static final String IP=LAB?"127.0.0.1":"192.168.0.100";
+    static final String IP=LAB?"127.0.0.1":HomeLink.ORIGINAL;
     static volatile Host current;
     static final String CHANNEL="host";
     File root;
+    volatile HomeLink link=HomeLink.original();
+    volatile boolean portable;
+    volatile long reserve=Album.RESERVE;
+    volatile HomeLink.Lan lan;
+    String address(){return LAB?IP:link.ip;}
     Accounts accounts;Previews media;Album album;
     volatile SSLContext tls;
     final ServerSocket[] ports=new ServerSocket[3];
@@ -38,9 +44,8 @@ public final class Host extends Service {
     static void launch(Context c){
         try{c.startForegroundService(new Intent(c,Host.class));}catch(RuntimeException ignored){}
     }
-    static boolean eligible(){
-        return LAB||"PFTM10".equals(Build.MODEL);
-    }
+    static boolean migrating(Context c){return c.getSharedPreferences("migration",0).getBoolean("legacy",false)&&!exists(c);}
+    static boolean configured(Context c){return LAB||exists(c)||migrating(c);}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int f,int id){return START_STICKY;}
     @Override public void onCreate(){
@@ -89,13 +94,20 @@ public final class Host extends Service {
                 }
             }
             if(exists(this)){load(read(this));activate();}
-            else if(eligible())Transfer.receive(this);
+            else if(migrating(this))Transfer.receive(this);
+            else stopSelf();
         }catch(Throwable e){waitingForStorage=true;status("本机初始化重试中 · "+e.getClass().getSimpleName());android.util.Log.w("SGHost","init "+e.getClass().getSimpleName()+" "+e.getStackTrace()[0]);}
     }
     void load(JSONObject j)throws Exception{
+        portable=j.optInt("format")==3;
+        if(portable){
+            link=HomeLink.pinned(j.getString("address"),j.getString("fingerprint"));
+            root=new File(Provision.folder(),"Albums");
+            reserve=Provision.reserve(root);
+        }
         root=root.getCanonicalFile();
         if(!root.isDirectory()||!root.canWrite()||!root.canRead())throw new IOException();
-        tls=tls(this,j);accounts=new Accounts(this,j);
+        tls=portable?Provision.context(link.pin):tls(this,j);accounts=new Accounts(this,j);
         for(String u:accounts.names())if(!Accounts.name(u)||(!u.equals("manager")&&!new File(root,u).isDirectory()))throw new IOException();
         if(media==null)media=new Previews(this);
         album=new Album(this);
@@ -105,15 +117,8 @@ public final class Host extends Service {
     }
     boolean network(){
         if(LAB)return true;
-        try{
-            ConnectivityManager cm=getSystemService(ConnectivityManager.class);
-            for(Network n:cm.getAllNetworks()){
-                NetworkCapabilities cap=cm.getNetworkCapabilities(n);LinkProperties props=cm.getLinkProperties(n);
-                if(cap==null||!cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||props==null)continue;
-                for(LinkAddress a:props.getLinkAddresses())if(IP.equals(a.getAddress().getHostAddress()))return true;
-            }
-        }catch(Exception ignored){}
-        return false;
+        try{lan=HomeLink.lan(this,address());}catch(Exception ignored){lan=null;}
+        return lan!=null;
     }
     void watch(){
         if(closed)return;
@@ -126,9 +131,9 @@ public final class Host extends Service {
                 closePorts(true);waitingForStorage=true;status("等待存储 · 点此检查文件权限");return;
             }
             if(waitingForStorage){waitingForStorage=false;media.rescan();}
-            if(!network()){closePorts(true);status("等待家庭 Wi-Fi · "+IP);return;}
+            if(!network()){closePorts(true);status("等待家庭 Wi-Fi · "+address());return;}
             syncPorts(false);
-            status(!up(2)?"管理端口未就绪":!accounts.live()?"相册已暂停 · 管家在线":up(0)&&up(1)?"家庭相册在线 · "+IP:"正在恢复相册端口");
+            status(!up(2)?"管理端口未就绪":!accounts.live()?"相册已暂停 · 管家在线":up(0)&&up(1)?"家庭相册在线 · "+address():"正在恢复相册端口");
         }catch(Exception e){status("正在重新连接");}
     }
     synchronized boolean up(int i){return ports[i]!=null&&!ports[i].isClosed();}
@@ -151,13 +156,15 @@ public final class Host extends Service {
         try{
             SSLServerSocket server=(SSLServerSocket)tls.getServerSocketFactory().createServerSocket();s=server;
             server.setReuseAddress(true);server.setEnabledProtocols(new String[]{"TLSv1.2","TLSv1.3"});
-            server.bind(new InetSocketAddress(IP,3923+i),28);ports[i]=server;
+            server.bind(new InetSocketAddress(address(),3923+i),28);ports[i]=server;
             new Thread(()->{
                 try{
                     while(!server.isClosed()){
                         SSLSocket client=(SSLSocket)server.accept();
                         String who=client.getInetAddress().getHostAddress();
-                        if(!(LAB?client.getInetAddress().isLoopbackAddress():who.startsWith("192.168.0."))){client.close();continue;}
+                        HomeLink.Lan local=lan;
+                        if(!(LAB?client.getInetAddress().isLoopbackAddress():
+                            portable?local!=null&&local.contains(who):who.startsWith("192.168.0."))){client.close();continue;}
                         clients.add(client);
                         try{pool.execute(()->{
                             try{client.setTcpNoDelay(true);new Http(this,i,client).serve();}

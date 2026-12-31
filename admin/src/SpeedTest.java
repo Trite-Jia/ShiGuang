@@ -43,7 +43,7 @@ final class SpeedTest {
             case "/speed/write":
                 check(q.post&&q.left==0,400);
                 check(SystemClock.elapsedRealtime()>=nextWrite,429);
-                check(album.part.getUsableSpace()>Album.RESERVE+SIZE,507);
+                check(album.part.getUsableSpace()>album.host.reserve+SIZE,507);
                 nextWrite=SystemClock.elapsedRealtime()+15000;
                 new java.util.Random().nextBytes(b);
                 File temp=File.createTempFile(".speed-",".tmp",album.part);

@@ -1,10 +1,10 @@
 package cn.home.shiguang.admin;
 
 import android.content.Context;
+import cn.home.shiguang.link.HomeLink;
 import android.net.*;
 import org.json.JSONObject;
 import java.io.*;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -19,8 +19,16 @@ final class Client {
                 && !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)){wifi=n;break;}
         }
         if(wifi==null) return new JSONObject().put("error","请先连接家中 Wi-Fi");
-        URL url=new URL("https://192.168.0.100:3925/control");
-        HttpsURLConnection h=(HttpsURLConnection)wifi.openConnection(url,java.net.Proxy.NO_PROXY);
+        HomeLink target;
+        if(Host.configured(c)){
+            Host host=Host.current;
+            if(host==null||!host.active)return new JSONObject().put("error","服务正在准备，请检查本机服务状态");
+            target=host.link;
+        }else{
+            target=HomeLink.saved(c);
+            if(target==null)return new JSONObject().put("error","请先连接家庭服务器");
+        }
+        HttpsURLConnection h=target.open(wifi,3925,"/control");
         try{
             h.setInstanceFollowRedirects(false);
             h.setConnectTimeout(5000);

@@ -39,7 +39,7 @@ public final class UpdateJob extends JobService {
             n.notify(ID,new Notification.Builder(c,CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle(source.name+" "+r.version+" 已就绪")
-                .setContentText(source.admin?"点此确认安装，A97 服务会短暂重启":"点此确认安装")
+                .setContentText(source.admin?"点此确认安装，相册服务会短暂重启":"点此确认安装")
                 .setContentIntent(action).setAutoCancel(true).setOnlyAlertOnce(true).build());
         }catch(RuntimeException ignored){}
     }

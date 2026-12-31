@@ -19,7 +19,7 @@ final class Actions {
         if(working||items.isEmpty()){a.toast(working?"请等待当前任务完成":"请先选择项目");return;}
         if(delete&&a.nas.user.equals("manager"))return;
         if(a.viewer!=null)a.viewer.pause();
-        if(delete)new AlertDialog.Builder(a).setTitle("从 A97 删除 "+items.size()+" 项？")
+        if(delete)new AlertDialog.Builder(a).setTitle("从云端删除 "+items.size()+" 项？")
             .setMessage("移入个人回收站，可在「备份」中恢复。手机原件会保留，自动备份会跳过已删除的内容。")
             .setNegativeButton("取消",null).setPositiveButton("移入回收站",(d,i)->run(items,true,null)).show();
         else run(items,false,null);
@@ -54,7 +54,7 @@ final class Actions {
                     ok++;
                 }catch(Exception ex){
                     if(del||restore!=null)ProofIndex.invalidate(api);
-                    err=ex instanceof Nas.Fail?ex.getMessage():del||restore!=null?"请检查 A97 连接": "请检查网络和手机可用空间";
+                    err=ex instanceof Nas.Fail?ex.getMessage():del||restore!=null?"请检查服务器连接": "请检查网络和手机可用空间";
                     if(Nas.wifi(a)==null)break;
                 }
             }

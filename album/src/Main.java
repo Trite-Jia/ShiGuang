@@ -1,6 +1,7 @@
 package cn.home.shiguang;
 
 import android.Manifest;
+import cn.home.shiguang.link.*;
 import android.app.*;
 import android.content.*;
 import android.content.res.Configuration;
@@ -53,8 +54,9 @@ public final class Main extends Activity {
                 if(wifi==null)status="等待 Wi-Fi";
                 else{
                   for(int attempt=0;attempt<2;attempt++){
-                    javax.net.ssl.HttpsURLConnection h=(javax.net.ssl.HttpsURLConnection)wifi.openConnection(
-                        new java.net.URL(Nas.BASE+"/"),java.net.Proxy.NO_PROXY);
+                    HomeLink server=HomeLink.saved(this);
+                    if(server==null)return;
+                    javax.net.ssl.HttpsURLConnection h=server.open(wifi,3923,"/");
                     try{
                         h.setInstanceFollowRedirects(false);h.setRequestMethod("GET");
                         h.setConnectTimeout(5000);h.setReadTimeout(5000);
@@ -190,9 +192,24 @@ public final class Main extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(nas!=null&&viewer==null)home();}
     @Override public void onBackPressed(){back();}
-    void back(){if(viewer!=null)viewer.close();else if(selecting)endSelection();else if(nas!=null&&tab!=0){navigate(0);}else moveTaskToBack(true);}
+    void back(){if(joining&&HomeLink.saved(this)!=null){login();return;}if(viewer!=null)viewer.close();else if(selecting)endSelection();else if(nas!=null&&tab!=0){navigate(0);}else moveTaskToBack(true);}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    boolean joining;
+    void join(){
+        joining=true;connection=null;epoch++;probeId++;
+        frame.removeAllViews();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);frame.addView(scroll);
+        LinearLayout col=box(true);scroll.addView(col);pad(col,24,26);
+        col.addView(label("拾光相册",20,GREEN,true));gap(col,14);
+        col.addView(new Art(this,"hills",GREEN),MATCH_PARENT,dp(116));gap(col,20);
+        col.addView(label("连接家庭相册",28,INK,true));gap(col,12);
+        col.addView(new JoinPanel(this,false,this::login),MATCH_PARENT,WRAP_CONTENT);
+        if(HomeLink.saved(this)!=null)col.addView(button("返回登录",false,v->login()),MATCH_PARENT,WRAP_CONTENT);
+        gap(col,12);col.addView(button("检查更新",false,v->updates.settings()),MATCH_PARENT,WRAP_CONTENT);
+    }
     void login(){
+        HomeLink server=HomeLink.saved(this);
+        if(server==null){join();return;}
+        joining=false;
         frame.removeAllViews();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);frame.addView(scroll);
         LinearLayout a=box(true);scroll.addView(a);pad(a,26,22);
         LinearLayout brand=box(false);
@@ -203,10 +220,12 @@ public final class Main extends Activity {
         a.addView(brand);gap(a,22);
         a.addView(new Art(this,"hills",GREEN),MATCH_PARENT,dp(166));gap(a,24);
         a.addView(label("欢迎回家",30,INK,true));gap(a,7);
-        a.addView(label("连接家中 Wi-Fi，登录你的私人相册",15,MUTED,false));gap(a,23);
+        TextView target=label(server.ip+"    ·    更换服务器  ›",15,GREEN,true);
+        pad(target,0,10);a.addView(target);gap(a,13);
         EditText user=field(a,"user","账号",false);gap(a,12);EditText pass=field(a,"key","密码",true);
         TextView error=label("",14,ERR,false);error.setPadding(0,dp(10),0,0);error.setVisibility(View.GONE);a.addView(error);
         gap(a,20);TextView enter=button("进入相册",true,null);a.addView(enter,MATCH_PARENT,WRAP_CONTENT);
+        target.setOnClickListener(v->{if(enter.isEnabled())join();});
         enter.setOnClickListener(v->{
             String u=user.getText().toString().trim(),pw=pass.getText().toString();
             if(!u.matches("[a-z][a-z0-9_]{0,19}")||pw.isEmpty()){
@@ -218,7 +237,7 @@ public final class Main extends Activity {
                 try{
                     JSONObject j=client.list(client.root);
                     if(e!=epoch)return;
-                    Nas.save(this,u,pw);
+                    Nas.save(this,u,pw,client.link);
                     ui.post(()->{
                         if(e!=epoch)return;
                         pass.setText("");nas=client;tab=0;online=true;home();refresh(false,j);
@@ -261,7 +280,7 @@ public final class Main extends Activity {
             if(tab==2){local.selection(bar);page.addView(bar);return;}
             bar.addView(button("下载原件",true,v->actions.ask(new ArrayList<>(selected.values()),false)),stretch());
             if(!nas.user.equals("manager")){
-                gap(bar,12);TextView remove=button("从 A97 删除",false,v->actions.ask(new ArrayList<>(selected.values()),true));
+                gap(bar,12);TextView remove=button("从云端删除",false,v->actions.ask(new ArrayList<>(selected.values()),true));
                 remove.setTextColor(ERR);remove.setBackground(bg(0xffffeee9,15));bar.addView(remove,stretch());
             }
             page.addView(bar);return;
@@ -573,7 +592,7 @@ public final class Main extends Activity {
         col.addView(card);gap(col,22);
         if(!admin){
             col.addView(label("相机照片和视频",17,INK,true));gap(col,7);
-            col.addView(label("仅备份 DCIM/Camera 目录，包括已有内容。只通过 Wi-Fi 连接这台 A97。手机删除原片不会删除云端副本。",14,MUTED,false));
+            col.addView(label("仅备份 DCIM/Camera 目录，包括已有内容。只通过 Wi-Fi 连接这台服务器。手机删除原片不会删除云端副本。",14,MUTED,false));
             if(on){
                 gap(col,15);
                 if(!BackupJob.full(this))col.addView(button("检查照片和视频权限",false,v->permission()),MATCH_PARENT,WRAP_CONTENT);
@@ -584,12 +603,14 @@ public final class Main extends Activity {
             sys.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));col.addView(sys);
         }
         gap(col,12);
+        col.addView(label("服务器  "+nas.link.ip+"    ·    退出登录后可更换",13,MUTED,false));
+        gap(col,8);
         col.addView(button("局域网测速",false,v->new SpeedTest(this).offer()),MATCH_PARENT,WRAP_CONTENT);
         gap(col,12);
         col.addView(button("修改密码",false,v->passwordDialog()),MATCH_PARENT,WRAP_CONTENT);
         gap(col,12);col.addView(button("检查更新",false,v->updates.settings()),MATCH_PARENT,WRAP_CONTENT);
         gap(col,12);TextView out=button("退出登录",false,v->new AlertDialog.Builder(this).setTitle("退出当前账号？")
-            .setMessage("本机会停止备份并清除登录信息。A97 上的文件会保留。")
+            .setMessage("本机会停止备份并清除登录信息。服务器上的文件会保留。")
             .setPositiveButton("退出",(d,i)->logout()).setNegativeButton("取消",null).show());
         col.addView(out,MATCH_PARENT,WRAP_CONTENT);gap(col,12);updateBackup();
     }
@@ -658,7 +679,7 @@ public final class Main extends Activity {
     }
     void offer(){
         new AlertDialog.Builder(this).setTitle("回家后自动备份？")
-            .setMessage("允许后会将相机目录里已有和新拍的照片、视频上传至「"+nas.user+"」。只在 Wi-Fi 下连接家中 A97，管理员可查看。不会删除手机原件。")
+            .setMessage("允许后会将相机目录里已有和新拍的照片、视频上传至「"+nas.user+"」。只在 Wi-Fi 下连接家中服务器，管理员可查看。不会删除手机原件。")
             .setNegativeButton("仅浏览",null).setPositiveButton("开启备份",(d,i)->{
                 if(BackupJob.full(this)){BackupJob.change(this,true);observe();tab=1;home();}else permission();
             }).show();

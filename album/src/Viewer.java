@@ -41,7 +41,7 @@ final class Viewer {
             menu.add(0,ORIGINAL,1,"原画").setCheckable(true).setChecked(preference()==ORIGINAL);
         }
         menu.add(0,2,3,"下载原件");
-        if(!a.nas.user.equals("manager"))menu.add(0,3,4,"从 A97 删除");
+        if(!a.nas.user.equals("manager"))menu.add(0,3,4,"从云端删除");
         popup.setOnMenuItemClickListener(it->{
             if(it.getItemId()==ORIGINAL||it.getItemId()==HD){
                 int at=prepared?player.getCurrentPosition():0;
@@ -109,7 +109,7 @@ final class Viewer {
                             break;
                         }
                         if(!o.optString("status").equals("waiting"))break;
-                        a.ui.post(()->hint.setText("A97 正在准备高清版…"));
+                        a.ui.post(()->hint.setText("服务器正在准备高清版…"));
                         Thread.sleep(900);
                     }
                 }catch(Exception ignored){}

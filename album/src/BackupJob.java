@@ -290,7 +290,7 @@ public final class BackupJob extends JobService {
             status("正在扫描 DCIM/Camera");
             List<Media> data=scan();
             count=data.size();
-            status("发现 "+data.size()+" 项，正在连接 A97");
+            status("发现 "+data.size()+" 项，正在连接服务器");
             JSONObject page=nas.list(nas.root);guard();
             JSONArray arr=page.getJSONArray("files");
             for(int i=0;i<arr.length();i++){
@@ -321,7 +321,7 @@ public final class BackupJob extends JobService {
                 trash=index.getJSONArray("items");
             }
             catch(Nas.Fail error){throw error;}
-            catch(IOException error){throw new Nas.Fail(503,"发现 "+data.size()+" 项，无法连接 A97 备份服务（3924）");}
+            catch(IOException error){throw new Nas.Fail(503,"发现 "+data.size()+" 项，无法连接备份服务（3924）");}
             for(int i=0;i<trash.length();i++){
                 JSONObject item=trash.getJSONObject(i);
                 bin.add(item.getString("hash"));knownSizes.add(item.optLong("size"));
@@ -504,7 +504,7 @@ public final class BackupJob extends JobService {
                     if(!f.sha.equals(r.getString("sha")))throw new IOException();
                     if(r.has("error")){
                         int code=r.getInt("error");
-                        f.error=new Nas.Fail(code,code==507?"A97 可用空间不足":code==422?"照片校验失败":"照片上传失败，稍后重试");
+                        f.error=new Nas.Fail(code,code==507?"服务器可用空间不足":code==422?"照片校验失败":"照片上传失败，稍后重试");
                     }else if(r.getLong("offset")!=f.item.size)throw new IOException();
                     else f.result=r.optBoolean("deleted")?f.sha:f.name;
                 }

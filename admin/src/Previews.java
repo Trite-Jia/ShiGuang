@@ -101,7 +101,7 @@ final class Previews {
         if(dst.isFile()&&dst.length()<=262144)return Files.readAllBytes(dst.toPath());
         synchronized(images){
             if(dst.isFile()&&dst.length()<=262144)return Files.readAllBytes(dst.toPath());
-            if(!f.isFile()||h.root.getUsableSpace()<RESERVE)return new byte[0];
+            if(!f.isFile()||h.root.getUsableSpace()<h.reserve)return new byte[0];
             Bitmap bmp=null;
             try{
                 if(video(f))bmp=ThumbnailUtils.createVideoThumbnail(f,new Size(448,448),null);

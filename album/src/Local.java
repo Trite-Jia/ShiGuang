@@ -284,7 +284,7 @@ final class Local {
             a.toast(m.state==BIN?"请先从云端回收站恢复原件":"只能删除已核对的备份，请先连接家中 Wi-Fi 并核对");return;
         }
         new AlertDialog.Builder(a).setTitle("删除本机的 "+selected.size()+" 项？")
-            .setMessage("将重新核对 "+a.nas.user+" 的 A97 原件。全部一致后，请在系统窗口确认移入本机回收站。\n\n云端原件保留。本机回收站清空后才会释放空间。")
+            .setMessage("将重新核对 "+a.nas.user+" 的云端原件。全部一致后，请在系统窗口确认移入本机回收站。\n\n云端原件保留。本机回收站清空后才会释放空间。")
             .setNegativeButton("取消",null).setPositiveButton("核对并继续",(d,i)->verify(selected)).show();
     }
     void verify(List<Item> selected){

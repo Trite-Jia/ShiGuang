@@ -66,6 +66,20 @@ final class Accounts {
         j.getJSONObject("users").put(user,protect(pw).put("changed",true));
         commit(j);
     }
+    synchronized void rebind(String password,String address)throws Exception{
+        need(host.portable&&host.active,"仅新建的本机服务支持修改地址");
+        need(cn.home.shiguang.link.HomeLink.lan(host,address)!=null,"请重新连接家庭 Wi-Fi");
+        attempt(adminBad,5);
+        need(verify(state.getJSONObject("admin"),"",password,""),"管理密码有误");
+        adminBad.removeLast();
+        commit(new JSONObject(state.toString()).put("address",address));
+        sessions.clear();
+        synchronized(host){
+            host.closePorts(true);
+            host.link=cn.home.shiguang.link.HomeLink.pinned(address,host.link.pin);
+        }
+        host.tick();
+    }
     synchronized JSONObject control(JSONObject d)throws Exception{
         String op=d.getString("op"),token=d.optString("token");
         long t=now();
@@ -73,9 +87,9 @@ final class Accounts {
         if(op.equals("pair")||op.equals("login")||op.equals("admin")){
             if(op.equals("admin"))need(sessions.containsKey(token),"请重新登录");
             attempt(adminBad,5);
-            if(op.equals("pair"))need(!pair.isEmpty()&&until>t&&same(pair,d.optString("code")),"配对码有误或过期，请在 A97 重新生成");
+            if(op.equals("pair"))need(!pair.isEmpty()&&until>t&&same(pair,d.optString("code")),"配对码有误或过期，请在服务端手机上重新生成");
             else{
-                need(state.has("admin"),"请先在 A97 配对");
+                need(state.has("admin"),"请先在服务端手机上配对");
                 need(verify(state.getJSONObject("admin"),"",d.optString("password"),""),"管理密码有误");
             }
             if(!op.equals("login")){
@@ -117,9 +131,9 @@ final class Accounts {
         JSONArray list=new JSONArray();
         for(String n:names()){
             JSONObject r=users().getJSONObject(n);
-            list.put(obj("name",n,"changed",r.optBoolean("changed"),"blocked",r.optBoolean("blocked")));
+            list.put(obj("name",n,"unconfigured",r.optBoolean("unconfigured"),"changed",r.optBoolean("changed"),"blocked",r.optBoolean("blocked")));
         }
-        return obj("token",token,"users",list,"video",video(),"main",host.up(0),"ext",host.up(1),"supervisor",live(),
+        return obj("token",token,"users",list,"reserve",host.reserve,"video",video(),"main",host.up(0),"ext",host.up(1),"supervisor",live(),
             "free",host.root.getUsableSpace(),"total",host.root.getTotalSpace(),"hd",host.media.count("-hd.mp4"),"thumbs",host.media.count(".jpg"));
     }
 }

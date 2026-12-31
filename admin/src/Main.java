@@ -1,6 +1,7 @@
 package cn.home.shiguang.admin;
 
 import android.app.*;
+import cn.home.shiguang.link.HomeLink;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
@@ -20,7 +21,13 @@ public final class Main extends Activity {
     static final String[] TABS={"服务器概览","家庭账号","管理设置"};
     static final String[] MODES={"hd","manual"};
     static final String[] NAMES={"提前生成高清 1080p","播放时按需生成高清版"};
-    boolean local(){return Host.eligible()||Vault.exists(this);}
+    final Setup setup=new Setup(this);
+    boolean local(){return Host.configured(this);}
+    HomeLink target(){
+        if(!local())return HomeLink.saved(this);
+        Host h=Host.current;
+        return h!=null&&h.active?h.link:null;
+    }
     void ensureHost(){
         if(!local())return;
         if(!Host.LAB&&!Environment.isExternalStorageManager())return;
@@ -58,10 +65,11 @@ public final class Main extends Activity {
     boolean busy;
     int tab;
     long validUntil;
-    TextView hostButton;
+    TextView hostButton,hostAddress;
     final Runnable hostStatus=new Runnable(){public void run(){
         if(hostButton!=null&&hostButton.isAttachedToWindow()){
             Host h=Host.current;
+            if(hostAddress!=null&&h!=null&&h.active)hostAddress.setText(h.address()+"    ·    家庭 Wi-Fi");
             hostButton.setText((h==null?"启用本机服务":h.stage)+"   ›");
         }
         timer.postDelayed(this,4000);
@@ -116,7 +124,7 @@ public final class Main extends Activity {
         body=box(false);pad(body,20,16);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         LinearLayout header=box(true);add(body,header,4);
         LinearLayout brand=box(false);flex(header,brand);
-        add(brand,text("拾光管家     /     A97",13,GREEN,true),0);
+        add(brand,text("拾光管家     /     家庭相册",13,GREEN,true),0);
         add(brand,text(title,28,INK,true),5);
         if(!token.isEmpty()&&title.equals(TABS[tab]))header.addView(button("刷新",false,()->send("status")));
         tip=text("",14,RED,false);tip.setVisibility(View.GONE);add(body,tip,8);
@@ -130,15 +138,19 @@ public final class Main extends Activity {
         if(!s.isEmpty())message(s);
     }
     void login(boolean pair){
+        setup.step=0;
+        if(!local()&&HomeLink.saved(this)==null){setup.choose();return;}
         page(pair?"首次配对":"管理家庭相册");
         LinearLayout c=card(WHITE);
         ImageView image=new ImageView(this);image.setImageResource(R.drawable.icon);
         c.addView(image,dp(62),dp(62));
-        add(c,text("A97  ·  家庭服务器",20,INK,true),16);
-        add(c,text("192.168.0.100    ·    家庭 Wi-Fi",14,MUTED,false),4);
+        add(c,text(local()?"本机服务器":"远程管理",20,INK,true),16);
+        HomeLink destination=target();
+        hostAddress=text(destination==null?"正在读取服务配置…":destination.ip+"    ·    家庭 Wi-Fi",14,MUTED,false);
+        add(c,hostAddress,4);
         if(pair){
             c.setTag("pair");
-            add(c,text("在 A97 的管家中点「生成配对码」。配对码 10 分钟内有效，重新配对会重设管理密码。",14,MUTED,false),16);
+            add(c,text("在服务端手机的管家中点「生成配对码」。配对码 10 分钟内有效，重新配对会重设管理密码。",14,MUTED,false),16);
             if(local())add(c,button("生成配对码",false,this::localCode),10);
         }
         EditText code=pair?field(c,"8 位配对码",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD):null;
@@ -161,11 +173,21 @@ public final class Main extends Activity {
             hostButton=button(info+"   ›",false,this::initHost);add(body,hostButton,14);
             add(body,button("生成配对码",false,this::localCode),10);
         }
+        if(!pair){
+            if(Host.migrating(this))add(body,button("退出等待迁移",false,()->{
+                Host h=Host.current;
+                if(Vault.exists(this)||h!=null&&h.accounts!=null){toast("正在交接服务，请等待完成");return;}
+                getSharedPreferences("migration",0).edit().remove("legacy").apply();
+                stopService(new Intent(this,Host.class));setup.choose();
+            }),10);
+            else if(local())add(body,button("检查或更新本机地址",false,setup::address),10);
+            else add(body,button("切换服务器或在本机创建",false,setup::choose),10);
+        }
         add(body,button("连接帮助",false,this::help),15);
         add(body,button("检查更新",false,updates::settings),10);
     }
     void help(){
-        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("连接 A97").setMessage("A97 首次部署时需要文件管理权限。请允许管家显示运行通知、自启动和后台运行。重启后先解锁一次，等待家庭 Wi-Fi 连接。若显示等待存储，可点运行通知检查文件权限。若系统结束管家，打开本应用即可重新启动服务。").setPositiveButton("知道了",null);
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("连接帮助").setMessage("只有提供存储的服务器手机需要文件管理权限。请在服务器上允许管家显示运行通知、自启动和后台运行。重启后先解锁一次，等待家庭 Wi-Fi 连接。若显示等待存储，可点运行通知检查文件权限。若系统结束管家，打开本应用即可重新启动服务。").setPositiveButton("知道了",null);
         show(b);
     }
     void show(AlertDialog.Builder b){
@@ -199,7 +221,7 @@ public final class Main extends Activity {
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(AMBER));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff438476));add(c,bar,8);
         add(c,text("已用 "+gib(total-free)+" GiB    /    共 "+gib(total)+" GiB",14,WHITE,false),5);
-        if(free<23L*1073741824L)add(c,text("空间紧张，低于预留空间时备份会暂停",14,AMBER,true),10);
+        if(free<data.optLong("reserve",20L<<30)+(1L<<30))add(c,text("空间紧张，低于预留空间时备份会暂停",14,AMBER,true),10);
         c=card(WHITE);
         add(c,text("相册服务",18,INK,true),0);
         metric(c,"主服务   ·   3923",m?"在线":"离线",m?GREEN:RED);
@@ -214,6 +236,8 @@ public final class Main extends Activity {
         metric(c,"缩略图和封面",data.optInt("thumbs")+" 张",INK);
         metric(c,"1080p 高清副本",data.optInt("hd")+" 个",INK);
         add(c,text("缓存数量不等于原件数量。",13,MUTED,false),10);
+        HomeLink link=target();
+        if(link!=null)setup.connection(link);
     }
     void people(){
         add(body,button("＋  添加家庭成员",true,()->account(null)),15);
@@ -228,8 +252,8 @@ public final class Main extends Activity {
             LinearLayout info=box(false);flex(row,info);
             add(info,text(name,18,INK,true),0);
             add(info,text(manager?"全家相册 · 只读":"个人相册 · 读写",13,MUTED,false),3);
-            row.addView(text(disabled?"已停用":"已启用",13,disabled?RED:GREEN,true));
-            if(!disabled)add(c,text(u.optBoolean("changed")?"已设置密码":"正在使用初始密码",14,u.optBoolean("changed")?MUTED:0xff925412,false),12);
+            row.addView(text(u.optBoolean("unconfigured")?"待设置":disabled?"已停用":"已启用",13,disabled?RED:GREEN,true));
+            if(!disabled)add(c,text(u.optBoolean("unconfigured")?"尚未启用，请先设置密码":u.optBoolean("changed")?"已设置密码":"正在使用初始密码",14,u.optBoolean("changed")?MUTED:0xff925412,false),12);
             row=box(true);add(c,row,13);
             if(!disabled)flex(row,button("设置密码",false,()->account(name)));
             if(!manager){
@@ -238,7 +262,7 @@ public final class Main extends Activity {
                 if(!disabled)change.setTextColor(RED);flex(row,change);
             }
         }
-        add(body,text("停用后成员不能登录，原始文件和原密码会保留。manager 始终可以查看所有相册。",14,MUTED,false),16);
+        add(body,text("停用后成员不能登录，原始文件和原密码会保留。已启用的 manager 可以查看所有相册。",14,MUTED,false),16);
     }
 
     boolean matches(EditText a,EditText b,int min){
@@ -316,12 +340,12 @@ public final class Main extends Activity {
             req.put("op",op);req.put("token",token);
             for(int i=0;i<args.length;i+=2)req.put((String)args[i],args[i+1]);
         }catch(JSONException e){return;}
-        hide();busy=true;tip.setTextColor(GREEN);message(token.isEmpty()?"正在连接 A97…":"正在处理，请稍候…");
+        hide();busy=true;tip.setTextColor(GREEN);message(token.isEmpty()?"正在连接服务器…":"正在处理，请稍候…");
         new Thread(()->{
             JSONObject result=null;String error="";
             try{result=Client.call(getApplicationContext(),req);error=result.optString("error");}
-            catch(javax.net.ssl.SSLException e){error="无法验证 A97 证书，请确认家庭 Wi-Fi 和系统时间";}
-            catch(Exception e){error="未收到 A97 响应，请检查管理服务。若已提交更改，请先刷新确认。";}
+            catch(javax.net.ssl.SSLException e){error="无法验证服务器证书，请确认家庭 Wi-Fi 和系统时间";}
+            catch(Exception e){error="未收到服务器响应，请检查管理服务。若已提交更改，请先刷新确认。";}
             final JSONObject next=result;final String msg=error;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
@@ -345,7 +369,7 @@ public final class Main extends Activity {
         root.setOnApplyWindowInsetsListener((v,i)->{
             android.graphics.Insets e=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             v.setPadding(e.left,e.top,e.right,e.bottom);return i;});
-        setContentView(root);ensureHost();login(false);
+        setContentView(root);ensureHost();setup.start();
         if(local()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0&&!getPreferences(0).getBoolean("asked",false)){
             getPreferences(0).edit().putBoolean("asked",true).apply();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},3923);
@@ -354,13 +378,14 @@ public final class Main extends Activity {
     }
     void back(){
         if(busy){toast("正在处理，请稍候");return;}
+        if(setup.back())return;
         if(root.getChildCount()==1){
             if(!token.isEmpty())draw();else if(body.findViewWithTag("pair")!=null)login(false);else finish();
         }else if(tab!=0){tab=0;draw();}else finish();
     }
     @Override public void onBackPressed(){back();}
     @Override protected void onResume(){
-        super.onResume();updates.resume();ensureHost();timer.removeCallbacks(hostStatus);timer.post(hostStatus);
+        super.onResume();updates.resume();ensureHost();if(setup.step==3)setup.prepare();timer.removeCallbacks(hostStatus);timer.post(hostStatus);
         if(!busy&&!token.isEmpty()&&SystemClock.elapsedRealtime()>=validUntil)lock("登录已过期，请重新登录");
     }
     @Override protected void onPause(){updates.pause();timer.removeCallbacks(hostStatus);super.onPause();}

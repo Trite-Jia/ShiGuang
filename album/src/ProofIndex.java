@@ -175,7 +175,7 @@ final class ProofIndex extends SQLiteOpenHelper {
             }
         }catch(RuntimeException ignored){}
     }
-    // Called only after the final chunk was accepted and SHA-256 verified on A97.
+    // Called only after the final chunk was accepted and SHA-256 verified on the server.
     static synchronized void uploaded(Nas api,String k,String name,long size,long ts,String hash){
         try{
             SQLiteDatabase db=get(api).open(session(api));epoch++;

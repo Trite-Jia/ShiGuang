@@ -41,7 +41,7 @@ final class Transcode {
             audio=new MediaExtractor();audio.setDataSource(f.getPath());audio.selectTrack(ai);
         }
         long estimate=(duration/1000000+2)*1300000+16000000;
-        if(estimate>=(5L<<30)||previews.h.root.getUsableSpace()<estimate+Album.RESERVE)throw new IOException();
+        if(estimate>=(5L<<30)||previews.h.root.getUsableSpace()<estimate+previews.h.reserve)throw new IOException();
         previews.trim(estimate,false);
         double factor=Math.min(1,Math.min(1920./Math.max(iw,ih),1080./Math.min(iw,ih)));
         w=Math.max(2,((int)Math.round(iw*factor/2))*2);h=Math.max(2,((int)Math.round(ih*factor/2))*2);

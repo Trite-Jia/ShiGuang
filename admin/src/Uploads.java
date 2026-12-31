@@ -100,7 +100,7 @@ final class Uploads {
         key=u+"-"+key;
         synchronized(a){
             check(!a.active.contains(key),409);
-            if(n>0)check(a.root.getUsableSpace()>total-offset+a.reserved+Album.RESERVE,507);
+            if(n>0)check(a.root.getUsableSpace()>total-offset+a.reserved+a.host.reserve,507);
             a.active.add(key);a.reserved+=n;
         }
         try{
